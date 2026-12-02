@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import select
 import shutil
 import sys
@@ -141,6 +142,64 @@ def _run_interactive(start_scene_idx: int, theme_override: str | None) -> None:
         sys.stdout.flush()
 
 
+def _run_screensaver(scene_ids: list[str], cycle_seconds: float) -> None:
+    """HUD-less fullscreen screensaver cycling only the chosen scenes; exits on any key."""
+    specs = [SCENES_BY_ID[sid] for sid in scene_ids if sid in SCENES_BY_ID]
+    if not specs:
+        specs = [SCENES_BY_ID["jellyfish"], SCENES_BY_ID["blackhole"]]
+
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+
+    # Pure black background, alternate screen buffer, hide cursor.
+    sys.stdout.write("\x1b]11;rgb:00/00/00\x07\x1b[?1049h\x1b[?25l\x1b[2J")
+    sys.stdout.flush()
+
+    try:
+        tty.setraw(fd)
+        idx = random.randrange(len(specs))
+        cycle_elapsed = 0.0
+        target_dt = 1.0 / 24.0
+        last_time = time.monotonic()
+
+        # Use blue quasar palette for blackhole in screensaver mode.
+        def _theme_for(spec_id: str) -> str:
+            return "cyber" if spec_id == "blackhole" else SCENES_BY_ID[spec_id].default_theme
+
+        params = RenderParams(theme=_theme_for(specs[idx].id))
+
+        while True:
+            now = time.monotonic()
+            dt = min(0.1, max(0.005, now - last_time))
+            last_time = now
+
+            # Exit immediately on ANY keypress.
+            if _read_keys():
+                return
+
+            params.time += dt
+            cycle_elapsed += dt
+            if len(specs) > 1 and cycle_elapsed >= cycle_seconds:
+                cycle_elapsed = 0.0
+                idx = (idx + 1) % len(specs)
+                params.theme = _theme_for(specs[idx].id)
+
+            term = shutil.get_terminal_size((100, 32))
+            canvas = AsciiCanvas(max(40, term.columns), max(16, term.lines))
+            specs[idx].render(canvas, params)
+            sys.stdout.write(canvas.to_ansi(params.theme, hud_line=""))
+            sys.stdout.flush()
+
+            elapsed = time.monotonic() - now
+            sleep_time = target_dt - elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        sys.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="ASCII Studio — pure-ASCII 3D & procedural animations")
     parser.add_argument(
@@ -155,12 +214,33 @@ def main() -> None:
         default=None,
         help="Color theme override (default: per-scene theme)",
     )
+    parser.add_argument(
+        "--screensaver",
+        action="store_true",
+        help="Run HUD-less fullscreen screensaver (exits on any keypress)",
+    )
+    parser.add_argument(
+        "--screensaver-scenes",
+        default="jellyfish,blackhole",
+        help="Comma-separated scenes for --screensaver (default: jellyfish,blackhole)",
+    )
+    parser.add_argument(
+        "--cycle-seconds",
+        type=float,
+        default=20.0,
+        help="Seconds between scene switches in --screensaver mode",
+    )
     parser.add_argument("--preview", action="store_true", help="Render one frame to stdout and exit")
     parser.add_argument("--plain", action="store_true", help="With --preview, print plain uncolored ASCII")
     parser.add_argument("--time", type=float, default=1.2, help="Time offset for --preview")
     parser.add_argument("--width", type=int, default=84, help="Preview width")
     parser.add_argument("--height", type=int, default=28, help="Preview height")
     args = parser.parse_args()
+
+    if args.screensaver:
+        scene_ids = [s.strip() for s in args.screensaver_scenes.split(",") if s.strip()]
+        _run_screensaver(scene_ids, cycle_seconds=max(3.0, args.cycle_seconds))
+        return
 
     scene_idx = next(i for i, s in enumerate(SCENES) if s.id == args.scene)
 
