@@ -51,7 +51,8 @@ enum SceneId {
     SCENE_JELLYFISH = 0,
     SCENE_BLACKHOLE = 1,
     SCENE_KOI = 2,
-    SCENE_COUNT = 3
+    SCENE_ROSE = 3,
+    SCENE_COUNT = 4
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -116,6 +117,25 @@ static const RGB KOI_RIPPLE_STOPS[6] = {
     {48, 144, 196},
     {102, 204, 238},
     {196, 242, 255},
+};
+
+/* Spinning 3D Rose palettes: deep velvet burgundy -> crimson -> neon rose-blush + emerald stem */
+static const RGB ROSE_PETAL_STOPS[6] = {
+    {48, 6, 20},
+    {112, 12, 42},
+    {184, 24, 68},
+    {238, 56, 108},
+    {255, 134, 174},
+    {255, 224, 236},
+};
+
+static const RGB ROSE_STEM_STOPS[6] = {
+    {8, 36, 24},
+    {14, 72, 46},
+    {22, 122, 76},
+    {42, 178, 112},
+    {106, 226, 162},
+    {198, 252, 224},
 };
 
 static volatile sig_atomic_t g_stop = 0;
@@ -1013,12 +1033,313 @@ static void generate_twin_koi(Cell *cells, float *lum_buf, int cols, int rows, d
     draw_single_koi(cells, lum_buf, cols, rows, cx, cy, aspect, orbit_r, orbit_ang + M_PI, t, false);
 }
 
+/* ============================================================================
+ * Scene 4: 3D Spinning Luminous Rose (Z-Buffered Parametric Phyllotaxis Bloom)
+ * ============================================================================ */
+
+static inline void plot_zbuf(Cell *cells, float *zbuf, int cols, int rows,
+                             int c, int r, float z, char ch, RGB col) {
+    if ((unsigned)c < (unsigned)cols && (unsigned)r < (unsigned)rows) {
+        int idx = r * cols + c;
+        if (z > zbuf[idx]) {
+            zbuf[idx] = z;
+            cells[idx].ch = ch;
+            cells[idx].r = col.r;
+            cells[idx].g = col.g;
+            cells[idx].b = col.b;
+        }
+    }
+}
+
+static inline void project_rose_pt(double x, double y, double z,
+                                   double cos_ry, double sin_ry,
+                                   double cos_rx, double sin_rx,
+                                   double cos_rz, double sin_rz,
+                                   double cx, double cy, double scale, double aspect,
+                                   int *out_c, int *out_r, float *out_z,
+                                   double nx, double ny, double nz,
+                                   double *out_nx, double *out_ny, double *out_nz) {
+    /* 1. Spin around stem (Y axis) */
+    double x1 = x * cos_ry + z * sin_ry;
+    double z1 = -x * sin_ry + z * cos_ry;
+    double y1 = y;
+
+    /* 2. Tilt toward viewer (X axis) so we see down into the spiral bloom */
+    double y2 = y1 * cos_rx - z1 * sin_rx;
+    double z2 = y1 * sin_rx + z1 * cos_rx;
+    double x2 = x1;
+
+    /* 3. Graceful romantic side lean (Z axis) */
+    double x3 = x2 * cos_rz - y2 * sin_rz;
+    double y3 = x2 * sin_rz + y2 * cos_rz;
+    double z3 = z2;
+
+    /* Subtle perspective projection */
+    double persp = 4.6 / (4.6 - z3 * 0.55);
+    *out_c = (int)llround(cx + x3 * scale * aspect * persp);
+    *out_r = (int)llround(cy - y3 * scale * persp);
+    *out_z = (float)z3;
+
+    /* Rotate normal identically */
+    double nx1 = nx * cos_ry + nz * sin_ry;
+    double nz1 = -nx * sin_ry + nz * cos_ry;
+    double ny2 = ny * cos_rx - nz1 * sin_rx;
+    double nz2 = ny * sin_rx + nz1 * cos_rx;
+    *out_nx = nx1 * cos_rz - ny2 * sin_rz;
+    *out_ny = nx1 * sin_rz + ny2 * cos_rz;
+    *out_nz = nz2;
+}
+
+static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows, double t) {
+    int total = cols * rows;
+    for (int i = 0; i < total; i++) {
+        cells[i].ch = ' ';
+        cells[i].r = 0;
+        cells[i].g = 0;
+        cells[i].b = 0;
+        zbuf[i] = -1e9f;
+    }
+
+    const double cx = cols * 0.50;
+    const double cy = rows * 0.44;
+    const double aspect = 1.65;
+    double s1 = rows * 0.34;
+    double s2 = (cols / aspect) * 0.22;
+    const double scale = s1 < s2 ? s1 : s2;
+
+    /* Smooth continuous 3D spin + gentle viewing tilt so the inner spiral is visible. */
+    const double rot_y = t * 0.58;
+    const double rot_x = 0.46 + 0.08 * sin(t * 0.45);
+    const double rot_z = -0.14 + 0.04 * cos(t * 0.35);
+
+    const double cos_ry = cos(rot_y), sin_ry = sin(rot_y);
+    const double cos_rx = cos(rot_x), sin_rx = sin(rot_x);
+    const double cos_rz = cos(rot_z), sin_rz = sin(rot_z);
+
+    /* Key light direction (upper-left-front) */
+    const double lx = -0.45, ly = 0.68, lz = 0.58;
+
+    /* 1. Sparse glowing rose-gold & crimson embers drifting softly in the dark space. */
+    for (int i = 0; i < 80; i++) {
+        double bx = (((i * 137 + 19) % 997) / 997.0);
+        double by = fmod((((i * 83 + 31) % 991) / 991.0) - t * (0.015 + (i % 5) * 0.004) + 10.0, 1.0);
+        int px = (int)((bx + 0.012 * sin(t * 0.8 + i)) * cols);
+        int py = (int)(by * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        double tw = 0.5 + 0.5 * sin(t * 1.5 + i * 1.3);
+        if (tw < 0.38) continue;
+        double b = 0.22 + 0.52 * tw;
+        RGB base = (i % 3 != 0) ? (RGB){255, 118, 168} : (RGB){255, 204, 154};
+        RGB col = {(uint8_t)(base.r * b), (uint8_t)(base.g * b), (uint8_t)(base.b * b)};
+        char ch = (tw > 0.90) ? '*' : ((tw > 0.68) ? '+' : '.');
+        plot_zbuf(cells, zbuf, cols, rows, px, py, -10.0f, ch, col);
+    }
+
+    /* 2. Curved 3D Emerald Stem (descending gracefully below the bloom). */
+    const int stem_steps = 85;
+    const int stem_ring = 14;
+    for (int i = 0; i < stem_steps; i++) {
+        double sf = (double)i / (double)(stem_steps - 1);
+        double sy = -0.04 - sf * 1.50;
+        double sx_c = 0.14 * sin(sf * 2.4);
+        double sz_c = 0.06 * cos(sf * 2.1);
+        double rad = 0.052 * (1.0 - 0.18 * sf);
+
+        for (int k = 0; k < stem_ring; k++) {
+            double a = ((double)k / (double)stem_ring) * (2.0 * M_PI);
+            double ca = cos(a), sa = sin(a);
+            double px = sx_c + rad * ca;
+            double py = sy;
+            double pz = sz_c + rad * sa;
+
+            int sc, sr;
+            float sz;
+            double rnx, rny, rnz;
+            project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                            cx, cy, scale, aspect, &sc, &sr, &sz, ca, 0.0, sa, &rnx, &rny, &rnz);
+
+            double ndl = rnx * lx + rny * ly + rnz * lz;
+            if (ndl < 0.0) ndl = 0.0;
+            double rim = pow(clampd(1.0 - fabs(rnz), 0.0, 1.0), 1.6) * 0.55;
+            double lum = clampd(0.20 + 0.55 * ndl + rim, 0.12, 0.95);
+            int r_idx = (int)(lum * JF_RAMP_MAX);
+            if (r_idx < 1) r_idx = 1;
+            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+            plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, JF_RAMP[r_idx],
+                      sample_stops(ROSE_STEM_STOPS, 6, lum));
+        }
+    }
+
+    /* 3. Two Sculpted 3D Rose Leaves branching gracefully off the stem. */
+    for (int li = 0; li < 2; li++) {
+        double side = (li == 0) ? 1.0 : -1.0;
+        double base_sf = (li == 0) ? 0.38 : 0.62;
+        double base_y = -0.04 - base_sf * 1.50;
+        double base_x = 0.14 * sin(base_sf * 2.4);
+        double base_z = 0.06 * cos(base_sf * 2.1);
+        double leaf_ang = (li == 0) ? 0.35 : (M_PI + 0.45);
+        double c_la = cos(leaf_ang), s_la = sin(leaf_ang);
+
+        for (int vi = 0; vi <= 24; vi++) {
+            double v = (double)vi / 24.0;
+            double len = 0.64 * v;
+            double half_w = 0.20 * sin(v * M_PI) * (1.0 - 0.18 * v);
+            /* Subtle serrated edge modulation */
+            double droop = -0.18 * v * v + 0.08 * v;
+
+            for (int ui = -9; ui <= 9; ui++) {
+                double u = (double)ui / 9.0;
+                double lx_loc = len;
+                double lz_loc = u * half_w;
+                double ly_loc = droop + (1.0 - u * u) * 0.035;
+
+                double px = base_x + lx_loc * c_la - lz_loc * s_la;
+                double pz = base_z + lx_loc * s_la + lz_loc * c_la;
+                double py = base_y + ly_loc;
+
+                /* Upward-facing leaf normal */
+                double nx = -0.25 * c_la * side, ny = 0.92, nz = -0.25 * s_la * side;
+                int sc, sr;
+                float sz;
+                double rnx, rny, rnz;
+                project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                                cx, cy, scale, aspect, &sc, &sr, &sz, nx, ny, nz, &rnx, &rny, &rnz);
+
+                double ndl = fabs(rnx * lx + rny * ly + rnz * lz);
+                double vein = (fabs(u) < 0.14) ? 0.22 : 0.0;
+                double edge = (fabs(u) > 0.85) ? 0.25 : 0.0;
+                double lum = clampd(0.22 + 0.50 * ndl + vein + edge, 0.14, 0.96);
+                int r_idx = (int)(lum * JF_RAMP_MAX);
+                if (r_idx < 1) r_idx = 1;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, JF_RAMP[r_idx],
+                          sample_stops(ROSE_STEM_STOPS, 6, lum));
+            }
+        }
+    }
+
+    /* 4. Five Green Sepals cupping the underside of the bloom. */
+    for (int sp = 0; sp < 5; sp++) {
+        double a = sp * (2.0 * M_PI / 5.0) + 0.3;
+        double ca = cos(a), sa = sin(a);
+        for (int vi = 0; vi <= 14; vi++) {
+            double v = (double)vi / 14.0;
+            double rad = 0.06 + 0.42 * v;
+            double py = -0.05 + 0.10 * sin(v * M_PI * 0.75) - 0.14 * v * v;
+            double half_w = 0.095 * (1.0 - v * 0.85) * sin(v * M_PI * 0.85 + 0.2);
+            for (int ui = -4; ui <= 4; ui++) {
+                double u = (double)ui / 4.0;
+                double px = rad * ca - (u * half_w) * sa;
+                double pz = rad * sa + (u * half_w) * ca;
+                int sc, sr;
+                float sz;
+                double rnx, rny, rnz;
+                project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                                cx, cy, scale, aspect, &sc, &sr, &sz, ca, -0.5, sa, &rnx, &rny, &rnz);
+                double lum = clampd(0.30 + 0.45 * fabs(rnx * lx + rny * ly + rnz * lz), 0.16, 0.85);
+                int r_idx = (int)(lum * JF_RAMP_MAX);
+                if (r_idx < 1) r_idx = 1;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, JF_RAMP[r_idx],
+                          sample_stops(ROSE_STEM_STOPS, 6, lum));
+            }
+        }
+    }
+
+    /* 5. Sculpted 3D Rose Bloom: 34 Golden-Angle Spiraling Cupped Petals! */
+    const int num_petals = 34;
+    const double golden_angle = 2.3999632297;
+    const double breathe = 1.0 + 0.035 * sin(t * 1.1);
+
+    for (int p = 0; p < num_petals; p++) {
+        double f = (double)p / (double)(num_petals - 1); /* 0 = tight inner bud, 1 = wide outer petal */
+        double phi = p * golden_angle;
+        double c_phi = cos(phi), s_phi = sin(phi);
+
+        /* Inner petals stand upright in a tight spiral; outer petals open gracefully outward */
+        double open_ang = (0.12 + 1.05 * pow(f, 0.86)) * breathe;
+        double c_op = cos(open_ang), s_op = sin(open_ang);
+
+        double petal_len = 0.36 + 0.64 * pow(f, 0.72);
+        double petal_w = 0.24 + 0.48 * pow(f, 0.76);
+        double base_r = 0.03 + 0.14 * f;
+        double base_y = 0.08 - 0.08 * f;
+
+        const int v_steps = 24;
+        const int u_steps = 22;
+
+        for (int vi = 0; vi <= v_steps; vi++) {
+            double v = (double)vi / (double)v_steps; /* 0 = base, 1 = curled outer rim */
+            double w_v = petal_w * pow(sin(v * M_PI * 0.86), 0.62) * (1.0 - 0.08 * v);
+            /* Classic rose petal outward curl along the upper rim! */
+            double curl_t = (v > 0.60) ? ((v - 0.60) / 0.40) : 0.0;
+            double curl_out = curl_t * curl_t * (0.14 + 0.18 * f);
+
+            for (int ui = 0; ui <= u_steps; ui++) {
+                double u = ((double)ui / (double)u_steps) * 2.0 - 1.0; /* -1..+1 across petal */
+                double abs_u = fabs(u);
+
+                /* Local petal coords: s_len along petal, u_off sideways, cup_off inward */
+                double s_len = v * petal_len;
+                double u_off = u * w_v;
+                /* Cupped inward curve + gentle wavy ruffle along the top edge */
+                double ruffle = 0.025 * sin(u * 3.5 + p) * curl_t;
+                double cup_in = (1.0 - u * u) * 0.13 * petal_len * sin(v * M_PI) - curl_out * (1.0 - 0.25 * u * u) + ruffle;
+
+                /* Rotate local petal outward by open_ang around tangent axis */
+                double rad_r = base_r + s_len * s_op - cup_in * c_op;
+                double y_loc = base_y + s_len * c_op + cup_in * s_op;
+
+                /* Place around golden-angle spiral azimuth phi */
+                double px = rad_r * c_phi - u_off * s_phi;
+                double pz = rad_r * s_phi + u_off * c_phi;
+                double py = y_loc;
+
+                /* Approximate outward surface normal for velvety 3D shading */
+                double n_r = c_op + 0.45 * curl_t;
+                double n_y = -s_op + 0.35 * (1.0 - v);
+                double n_t = u * 0.55;
+                double nx = n_r * c_phi - n_t * s_phi;
+                double nz = n_r * s_phi + n_t * c_phi;
+                double ny = n_y;
+                double nlen = sqrt(nx * nx + ny * ny + nz * nz);
+                if (nlen > 1e-6) { nx /= nlen; ny /= nlen; nz /= nlen; }
+
+                int sc, sr;
+                float sz;
+                double rnx, rny, rnz;
+                project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                                cx, cy, scale, aspect, &sc, &sr, &sz, nx, ny, nz, &rnx, &rny, &rnz);
+
+                /* Velvet rose lighting: deep shadow in inner folds + glowing Fresnel curled rims! */
+                double ndl = fabs(rnx * lx + rny * ly + rnz * lz);
+                double fresnel = pow(clampd(1.0 - fabs(rnz), 0.0, 1.0), 1.65);
+                double depth_ao = 0.25 + 0.75 * (0.35 * f + 0.65 * v);
+                double edge_glow = (v > 0.86 || abs_u > 0.88) ? (0.32 * (0.4 + 0.6 * v)) : 0.0;
+
+                double lum = clampd((0.14 + 0.58 * ndl + 0.44 * fresnel) * depth_ao + edge_glow, 0.10, 1.0);
+
+                int jitter = (sc * 13 + sr * 29) & 1;
+                int r_idx = (int)(lum * JF_RAMP_MAX) - jitter;
+                if (r_idx < 1) r_idx = 1;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                char ch = (v > 0.93 && lum > 0.75) ? '~' : JF_RAMP[r_idx];
+
+                RGB col = sample_stops(ROSE_PETAL_STOPS, 6, lum);
+                plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, ch, col);
+            }
+        }
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, int cols, int rows, double elapsed) {
     if (scene_id == SCENE_BLACKHOLE) {
         generate_blackhole_fast(cells, bh_cache, cols, rows, (float)(elapsed * 1.44));
     } else if (scene_id == SCENE_KOI) {
         generate_twin_koi(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_ROSE) {
+        generate_spinning_rose(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
@@ -1302,7 +1623,7 @@ static int run_benchmark(int frames, int cols, int rows) {
 
     const int total = cols * rows;
     const double dt = 1.0 / 60.0;
-    const char *names[SCENE_COUNT] = {"Jellyfish", "Blue Black Hole", "Twin Koi"};
+    const char *names[SCENE_COUNT] = {"Jellyfish", "Blue Black Hole", "Twin Koi", "Spinning Rose"};
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
            cols, rows, total, frames);
@@ -1392,6 +1713,7 @@ int main(int argc, char **argv) {
             if (strcmp(s, "jellyfish") == 0) forced_scene = SCENE_JELLYFISH;
             else if (strcmp(s, "blackhole") == 0) forced_scene = SCENE_BLACKHOLE;
             else if (strcmp(s, "koi") == 0) forced_scene = SCENE_KOI;
+            else if (strcmp(s, "rose") == 0) forced_scene = SCENE_ROSE;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             bench_frames = atoi(argv[++i]);
