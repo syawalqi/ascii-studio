@@ -75,11 +75,9 @@ def convert_image_to_ascii_wallpaper(
             row_l[c] = (0.2126 * rr + 0.7152 * gg + 0.0722 * bb) / 255.0
 
     if light_mode:
-        # Bright sunlit parchment/tinted backdrop + inverted luminance (dark ink on bright sky!).
-        soft_src = vivid.resize((width, height), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=16.0))
-        parchment = Image.new("RGB", (width, height), (248, 242, 232))
-        bg = Image.blend(parchment, soft_src, 0.34)
-        bg = ImageEnhance.Brightness(bg).enhance(1.04)
+        # Clean, zero-blur sunlit parchment backdrop (NO blurred photo ghost underneath!)
+        # so every single pure-ASCII glyph reads razor-sharp from desktop distance.
+        bg = Image.new("RGB", (width, height), (248, 243, 234))
 
         glow_src = Image.new("RGB", (width, height), (0, 0, 0))
         g_draw = ImageDraw.Draw(glow_src)
@@ -93,23 +91,22 @@ def convert_image_to_ascii_wallpaper(
                 lum = luma_grid[r][c]
                 px = pad_x + c * cell_w
 
-                if lum > 0.90:
-                    # Bright sun & water sparkle highlights
-                    ch = "*" if lum > 0.96 else "."
-                    c_draw.text((px, py), ch, font=font, fill=(255, 250, 228))
-                    g_draw.text((px, py), "@", font=font, fill=(255, 240, 185))
+                if lum > 0.93:
+                    ch = "*" if lum > 0.97 else "."
+                    c_draw.text((px, py), ch, font=font, fill=(235, 185, 95))
+                    g_draw.text((px, py), "*", font=font, fill=(255, 236, 175))
                     continue
 
-                # Darker regions get denser ASCII ink; bright sky gets airy sparse dots.
-                darkness = max(0.0, min(0.999, (1.0 - lum) ** 0.85))
-                if darkness < 0.07:
+                # Darker regions get dense crisp ASCII ink; bright sky stays clean & airy.
+                darkness = max(0.0, min(0.999, (1.0 - lum) ** 0.88))
+                if darkness < 0.08:
                     continue
                 ch = ASCII_RAMP[max(1, int(darkness * ramp_max))]
 
                 if 1 <= c < cols - 1 and 1 <= r < rows - 1:
                     gx = luma_grid[r][c + 1] - luma_grid[r][c - 1]
                     gy = luma_grid[r + 1][c] - luma_grid[r - 1][c]
-                    if abs(gx) + abs(gy) > 0.40 and darkness > 0.16:
+                    if abs(gx) + abs(gy) > 0.38 and darkness > 0.14:
                         if abs(gx) > abs(gy) * 1.8:
                             ch = "|"
                         elif abs(gy) > abs(gx) * 1.8:
@@ -119,12 +116,12 @@ def convert_image_to_ascii_wallpaper(
                         else:
                             ch = "\\"
 
-                # Deepen ink slightly so ASCII characters read crisply on the bright sunlit backdrop.
-                ink_mul = 0.78 if lum > 0.55 else 0.88
+                # Deep, high-contrast ink so every character pops cleanly on parchment.
+                ink_mul = 0.62 if lum > 0.55 else 0.78
                 c_draw.text((px, py), ch, font=font, fill=(int(rr * ink_mul), int(gg * ink_mul), int(bb * ink_mul)))
 
-        sun_bloom = glow_src.filter(ImageFilter.GaussianBlur(radius=24.0))
-        sun_bloom = ImageEnhance.Brightness(sun_bloom).enhance(0.75 * bloom_strength)
+        sun_bloom = glow_src.filter(ImageFilter.GaussianBlur(radius=18.0))
+        sun_bloom = ImageEnhance.Brightness(sun_bloom).enhance(0.55 * bloom_strength)
         composed = ImageChops.screen(composed, sun_bloom)
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
