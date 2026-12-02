@@ -369,38 +369,66 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
 }
 
 /* ============================================================================
- * Scene 2: 17-deg Tilted Blue Gargantua Black Hole
+ * Scene 2: 17-deg Tilted Blue Gargantua Black Hole (Precomputed Static Geometry)
  * ============================================================================ */
 
-static inline double disk_plasma(double radius, double angle, double t,
-                                 double doppler_x, double max_r) {
-    if (radius < 1.03 || radius > max_r) return 0.0;
+enum BhFlags {
+    BH_HAS_FRONT = 1 << 0,
+    BH_HAS_ARCH  = 1 << 1,
+    BH_HAS_RING  = 1 << 2,
+    BH_IN_SHADOW = 1 << 3,
+    BH_JITTER    = 1 << 4
+};
 
-    double inner_fade = (radius - 1.03) / 0.14;
-    if (inner_fade > 1.0) inner_fade = 1.0;
-    double outer_fade = 1.0 - (radius - 1.12) / (max_r - 1.12);
-    if (outer_fade < 0.0) outer_fade = 0.0;
-    double radial = inner_fade * pow(outer_fade, 1.55);
+/* 64-byte cache-line-aligned active pixel record (skips all empty background space). */
+typedef struct {
+    int32_t idx;
+    uint8_t flags;
+    char ring_ch;
+    uint16_t _pad;
+    /* Front accretion disk static terms */
+    float f_rad_dop;
+    float f_isco_dop;
+    float f_omega;
+    float f_base1;
+    float f_base2;
+    float f_base3;
+    /* Gravitationally lensed arch static terms */
+    float a_rad_dop;
+    float a_isco_dop;
+    float a_omega;
+    float a_base1;
+    float a_base2;
+    float a_base3;
+    /* Photon ring static terms */
+    float ring_base;
+    float ring_ang3;
+} BhPixel;
 
-    double omega = 2.8 / pow(radius, 1.15);
-    double swirl_ang = angle + t * omega;
+typedef struct {
+    int32_t idx;
+    float phase;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t _pad;
+} BhStar;
 
-    double s1 = 0.5 + 0.5 * sin(swirl_ang * 2.0 - log(radius) * 8.5);
-    double s2 = 0.5 + 0.5 * sin(swirl_ang * 4.0 - radius * 3.8 + t * 0.8);
-    double s3 = 0.5 + 0.5 * cos(swirl_ang * 3.0 + radius * 2.2 - t * 1.2);
-    double filaments = 0.34 + 0.38 * s1 + 0.18 * s2 + 0.10 * s3;
+typedef struct {
+    BhPixel *pixels;
+    int pixel_count;
+    BhStar stars[220];
+    int star_count;
+    RGB lut[256];
+} BhCache;
 
-    double doppler = 0.78 - 0.32 * clampd(doppler_x / 2.6, -1.0, 1.0);
-    double d_isco = (radius - 1.16) * 4.8;
-    double isco = 0.32 * exp(-(d_isco * d_isco));
+static void build_blackhole_cache(BhCache *cache, int cols, int rows,
+                                  double tilt_deg, double inclination) {
+    memset(cache, 0, sizeof(*cache));
 
-    double val = (radial * filaments + isco) * doppler;
-    return val > 1.0 ? 1.0 : val;
-}
-
-static void generate_blackhole(Cell *cells, float *lum_buf, int cols, int rows,
-                               double t, double tilt_deg, double inclination) {
-    clear_grid(cells, lum_buf, cols * rows);
+    for (int i = 0; i < 256; i++) {
+        cache->lut[i] = sample_stops(BLUE_QUASAR_STOPS, 7, (double)i / 255.0);
+    }
 
     const double cx = cols * 0.5;
     const double cy = rows * 0.5;
@@ -417,7 +445,7 @@ static void generate_blackhole(Cell *cells, float *lum_buf, int cols, int rows,
     const double max_disk_r = 4.55;
     const double bound_sq = (max_disk_r * 1.15) * (max_disk_r * 1.15);
 
-    /* 1. Gravitationally lensed deep-space starfield. */
+    /* 1. Precompute gravitationally lensed star positions. */
     for (int i = 0; i < 220; i++) {
         double ux = ((((i * 131 + 17) % 997) / 997.0) - 0.5) * (cols / aspect);
         double uy = ((((i * 73 + 29) % 991) / 991.0) - 0.5) * rows;
@@ -427,21 +455,22 @@ static void generate_blackhole(Cell *cells, float *lum_buf, int cols, int rows,
         int sc = (int)(cx + ux * (1.0 + defl) * aspect);
         int srw = (int)(cy + uy * (1.0 + defl));
         if ((unsigned)sc < (unsigned)cols && (unsigned)srw < (unsigned)rows) {
-            double tw = 0.5 + 0.5 * sin(t * 1.9 + ((i * 19) % 100) / 14.0);
-            if (tw < 0.22) continue;
-            int idx = srw * cols + sc;
-            cells[idx].ch = (tw > 0.88) ? '*' : ((tw > 0.62) ? '+' : '.');
             RGB tint = (i % 5 == 0) ? (RGB){242, 248, 255}
                      : ((i % 2 == 0) ? (RGB){155, 212, 255} : (RGB){182, 168, 255});
-            double b = 0.45 + 0.55 * tw;
-            cells[idx].r = (uint8_t)(tint.r * b);
-            cells[idx].g = (uint8_t)(tint.g * b);
-            cells[idx].b = (uint8_t)(tint.b * b);
-            lum_buf[idx] = (float)(0.45 * b);
+            BhStar *st = &cache->stars[cache->star_count++];
+            st->idx = srw * cols + sc;
+            st->phase = (float)(((i * 19) % 100) / 14.0);
+            st->r = tint.r;
+            st->g = tint.g;
+            st->b = tint.b;
         }
     }
 
-    /* 2. Continuous 17-deg tilted Blue Gargantua field. */
+    /* 2. Precompute compact list of active Black Hole pixels. */
+    int cap = (cols * rows) / 2 + 256;
+    cache->pixels = malloc((size_t)cap * sizeof(BhPixel));
+    if (!cache->pixels) return;
+
     const double inv_aspect = 1.0 / aspect;
     for (int row = 0; row < rows; row++) {
         double dy = (row + 0.5) - cy;
@@ -458,106 +487,228 @@ static void generate_blackhole(Cell *cells, float *lum_buf, int cols, int rows,
             double rx = dx_n * cos_t + dy_n * sin_t;
             double ry = -dx_n * sin_t + dy_n * cos_t;
             double r = sqrt(rx * rx + ry * ry);
-
             double yd = ry * inv_inc;
             double r_disk = sqrt(rx * rx + yd * yd);
-            double front_lum = 0.0;
-            if (r_disk >= 1.03 && r_disk <= max_disk_r) {
-                double ang_disk = atan2(yd, rx);
-                double disk_lum = disk_plasma(r_disk, ang_disk, t, rx, max_disk_r);
+
+            BhPixel px;
+            memset(&px, 0, sizeof(px));
+            px.idx = row_off + col;
+            if (((col * 17 + row * 31) & 1) != 0) px.flags |= BH_JITTER;
+            if (r < 0.97) px.flags |= BH_IN_SHADOW;
+
+            double doppler = 0.78 - 0.32 * clampd(rx / 2.6, -1.0, 1.0);
+
+            /* A. Front accretion disk static geometry. */
+            if (r_disk >= 1.03 && r_disk <= max_disk_r && (r >= 1.0 || yd > 0.0)) {
+                double front_scale = 1.0;
                 if (r < 1.0) {
-                    if (yd > 0.0) {
-                        double f = yd / 0.24;
-                        front_lum = disk_lum * (f < 1.0 ? f : 1.0);
-                    }
-                } else {
-                    front_lum = disk_lum;
+                    double f = yd / 0.24;
+                    front_scale = (f < 1.0) ? f : 1.0;
                 }
+                double inner_fade = (r_disk - 1.03) / 0.14;
+                if (inner_fade > 1.0) inner_fade = 1.0;
+                double outer_fade = 1.0 - (r_disk - 1.12) / (max_disk_r - 1.12);
+                if (outer_fade < 0.0) outer_fade = 0.0;
+                double radial = inner_fade * pow(outer_fade, 1.55);
+                double d_isco = (r_disk - 1.16) * 4.8;
+                double isco = 0.32 * exp(-(d_isco * d_isco));
+                double ang_disk = atan2(yd, rx);
+
+                px.flags |= BH_HAS_FRONT;
+                px.f_rad_dop = (float)(radial * doppler * front_scale);
+                px.f_isco_dop = (float)(isco * doppler * front_scale);
+                px.f_omega = (float)(2.8 / pow(r_disk, 1.15));
+                px.f_base1 = (float)(ang_disk * 2.0 - log(r_disk) * 8.5);
+                px.f_base2 = (float)(ang_disk * 4.0 - r_disk * 3.8);
+                px.f_base3 = (float)(ang_disk * 3.0 + r_disk * 2.2);
             }
 
-            /* B. Gravitationally lensed upper & lower arches. */
-            double lensed_lum = 0.0;
-            if (r >= 0.96 && r <= 1.85) {
+            /* B. Gravitationally lensed upper & lower arches (only needed for r >= 0.97). */
+            if (r >= 0.97 && r <= 1.85) {
                 double arch_r = 1.05 + (r - 0.98) * 2.9;
-                double arch_ang = atan2(-fabs(ry) - 0.12, rx);
-                double arch_weight = (ry < 0.0) ? 0.96 : 0.64;
-                double ratio = fabs(ry) / (r > 0.15 ? r : 0.15);
-                if (ratio > 1.0) ratio = 1.0;
-                double arch_env = pow(sin(ratio * (M_PI * 0.5)), 0.65);
-                lensed_lum = disk_plasma(arch_r, arch_ang, t, rx, 3.7) * arch_weight * arch_env;
+                if (arch_r >= 1.03 && arch_r <= 3.7) {
+                    double arch_ang = atan2(-fabs(ry) - 0.12, rx);
+                    double arch_weight = (ry < 0.0) ? 0.96 : 0.64;
+                    double ratio = fabs(ry) / (r > 0.15 ? r : 0.15);
+                    if (ratio > 1.0) ratio = 1.0;
+                    double arch_env = pow(sin(ratio * (M_PI * 0.5)), 0.65);
+                    double scale = arch_weight * arch_env * doppler;
+
+                    double inner_fade = (arch_r - 1.03) / 0.14;
+                    if (inner_fade > 1.0) inner_fade = 1.0;
+                    double outer_fade = 1.0 - (arch_r - 1.12) / (3.7 - 1.12);
+                    if (outer_fade < 0.0) outer_fade = 0.0;
+                    double radial = inner_fade * pow(outer_fade, 1.55);
+                    double d_isco = (arch_r - 1.16) * 4.8;
+                    double isco = 0.32 * exp(-(d_isco * d_isco));
+
+                    px.flags |= BH_HAS_ARCH;
+                    px.a_rad_dop = (float)(radial * scale);
+                    px.a_isco_dop = (float)(isco * scale);
+                    px.a_omega = (float)(2.8 / pow(arch_r, 1.15));
+                    px.a_base1 = (float)(arch_ang * 2.0 - log(arch_r) * 8.5);
+                    px.a_base2 = (float)(arch_ang * 4.0 - arch_r * 3.8);
+                    px.a_base3 = (float)(arch_ang * 3.0 + arch_r * 2.2);
+                }
             }
 
-            /* C. Thin blazing photon ring. */
-            double ring_lum = 0.0;
-            if (r >= 0.91 && r <= 1.16) {
+            /* C. Thin blazing photon ring (only needed for r >= 0.97). */
+            if (r >= 0.97 && r <= 1.16) {
                 double rd = fabs(r - 1.00);
-                double ang_r = atan2(ry, rx);
-                double hot = 0.86 + 0.14 * sin(ang_r * 3.0 - t * 4.0);
                 double dop_r = 0.94 - 0.14 * (rx / (r > 0.2 ? r : 0.2));
-                ring_lum = exp(-(rd * 16.5) * (rd * 16.5)) * 0.98 * hot * dop_r;
-            }
+                double ring_b = exp(-(rd * 16.5) * (rd * 16.5)) * 0.98 * dop_r;
+                if (ring_b > 0.04) {
+                    double tang = atan2(dx, -dy);
+                    double a_norm = fmod(fmod(tang, M_PI) + M_PI, M_PI);
+                    char rch;
+                    if (a_norm < 0.39 || a_norm >= 2.75) rch = '-';
+                    else if (a_norm < 1.18) rch = '\\';
+                    else if (a_norm < 1.96) rch = '|';
+                    else rch = '/';
 
-            int idx = row_off + col;
-            bool is_ring = false;
-            double lum;
-            if (r < 0.97) {
-                lum = front_lum;
-                if (lum <= 0.06) {
-                    cells[idx].ch = ' ';
-                    cells[idx].r = 0;
-                    cells[idx].g = 0;
-                    cells[idx].b = 0;
-                    lum_buf[idx] = 0.0f;
-                    continue;
-                }
-            } else {
-                lum = front_lum;
-                if (lensed_lum > lum) lum = lensed_lum;
-                if (ring_lum > lum) lum = ring_lum;
-                if (ring_lum >= front_lum && ring_lum >= lensed_lum && ring_lum > 0.45) {
-                    is_ring = true;
-                }
-                if (front_lum > 0.22 && ring_lum > 0.22) {
-                    lum += 0.22;
-                    if (lum > 1.0) lum = 1.0;
+                    px.flags |= BH_HAS_RING;
+                    px.ring_base = (float)ring_b;
+                    px.ring_ang3 = (float)(atan2(ry, rx) * 3.0);
+                    px.ring_ch = rch;
                 }
             }
 
-            if (lum <= 0.06) continue;
-
-            char ch;
-            if (is_ring) {
-                double tang = atan2(dx, -dy);
-                double a_norm = fmod(fmod(tang, M_PI) + M_PI, M_PI);
-                if (a_norm < 0.39 || a_norm >= 2.75) ch = '-';
-                else if (a_norm < 1.18) ch = '\\';
-                else if (a_norm < 1.96) ch = '|';
-                else ch = '/';
-            } else {
-                int jitter = (col * 17 + row * 31) & 1;
-                int r_idx = (int)(lum * BH_RAMP_MAX) - jitter;
-                if (r_idx < 0) r_idx = 0;
-                if (r_idx > BH_RAMP_MAX) r_idx = BH_RAMP_MAX;
-                ch = BH_RAMP[r_idx];
+            if ((px.flags & (BH_HAS_FRONT | BH_HAS_ARCH | BH_HAS_RING)) == 0) {
+                continue;
             }
 
-            RGB col_rgb = sample_stops(BLUE_QUASAR_STOPS, 7, lum);
-            cells[idx].ch = ch;
-            cells[idx].r = col_rgb.r;
-            cells[idx].g = col_rgb.g;
-            cells[idx].b = col_rgb.b;
-            lum_buf[idx] = (float)lum;
+            if (cache->pixel_count >= cap) {
+                cap = cap * 2;
+                BhPixel *grown = realloc(cache->pixels, (size_t)cap * sizeof(BhPixel));
+                if (!grown) break;
+                cache->pixels = grown;
+            }
+            cache->pixels[cache->pixel_count++] = px;
         }
+    }
+
+    /* Shrink allocation to exact active pixel count to keep RSS minimal. */
+    if (cache->pixel_count > 0) {
+        BhPixel *shrunk = realloc(cache->pixels, (size_t)cache->pixel_count * sizeof(BhPixel));
+        if (shrunk) cache->pixels = shrunk;
+    }
+}
+
+static void free_blackhole_cache(BhCache *cache) {
+    free(cache->pixels);
+    memset(cache, 0, sizeof(*cache));
+}
+
+static void generate_blackhole_fast(Cell *cells, const BhCache *cache,
+                                    int cols, int rows, float t) {
+    int total = cols * rows;
+    for (int i = 0; i < total; i++) {
+        cells[i].ch = ' ';
+        cells[i].r = 0;
+        cells[i].g = 0;
+        cells[i].b = 0;
+    }
+
+    /* 1. Twinkling lensed starfield. */
+    const float t_star = t * 1.9f;
+    for (int i = 0; i < cache->star_count; i++) {
+        const BhStar *st = &cache->stars[i];
+        float tw = 0.5f + 0.5f * sinf(t_star + st->phase);
+        if (tw < 0.22f) continue;
+        float b = 0.45f + 0.55f * tw;
+        Cell *dst = &cells[st->idx];
+        dst->ch = (tw > 0.88f) ? '*' : ((tw > 0.62f) ? '+' : '.');
+        dst->r = (uint8_t)(st->r * b);
+        dst->g = (uint8_t)(st->g * b);
+        dst->b = (uint8_t)(st->b * b);
+    }
+
+    /* 2. Active Black Hole pixels only (pure sinf/cosf + multiply-adds!). */
+    const float t_08 = t * 0.8f;
+    const float t_12 = t * 1.2f;
+    const float t_40 = t * 4.0f;
+    const int n = cache->pixel_count;
+    const BhPixel *pixels = cache->pixels;
+
+    for (int i = 0; i < n; i++) {
+        const BhPixel *px = &pixels[i];
+        uint8_t fl = px->flags;
+
+        float front_lum = 0.0f;
+        if (fl & BH_HAS_FRONT) {
+            float wt = t * px->f_omega;
+            float s1 = 0.5f + 0.5f * sinf(px->f_base1 + wt * 2.0f);
+            float s2 = 0.5f + 0.5f * sinf(px->f_base2 + wt * 4.0f + t_08);
+            float s3 = 0.5f + 0.5f * cosf(px->f_base3 + wt * 3.0f - t_12);
+            float fil = 0.34f + 0.38f * s1 + 0.18f * s2 + 0.10f * s3;
+            front_lum = px->f_rad_dop * fil + px->f_isco_dop;
+            if (front_lum > 1.0f) front_lum = 1.0f;
+        }
+
+        float lensed_lum = 0.0f;
+        if (fl & BH_HAS_ARCH) {
+            float wt = t * px->a_omega;
+            float s1 = 0.5f + 0.5f * sinf(px->a_base1 + wt * 2.0f);
+            float s2 = 0.5f + 0.5f * sinf(px->a_base2 + wt * 4.0f + t_08);
+            float s3 = 0.5f + 0.5f * cosf(px->a_base3 + wt * 3.0f - t_12);
+            float fil = 0.34f + 0.38f * s1 + 0.18f * s2 + 0.10f * s3;
+            lensed_lum = px->a_rad_dop * fil + px->a_isco_dop;
+            if (lensed_lum > 1.0f) lensed_lum = 1.0f;
+        }
+
+        float ring_lum = 0.0f;
+        if (fl & BH_HAS_RING) {
+            ring_lum = px->ring_base * (0.86f + 0.14f * sinf(px->ring_ang3 - t_40));
+        }
+
+        float lum;
+        bool is_ring = false;
+        if (fl & BH_IN_SHADOW) {
+            lum = front_lum;
+            if (lum <= 0.06f) continue;
+        } else {
+            lum = front_lum;
+            if (lensed_lum > lum) lum = lensed_lum;
+            if (ring_lum > lum) lum = ring_lum;
+            if (ring_lum >= front_lum && ring_lum >= lensed_lum && ring_lum > 0.45f) {
+                is_ring = true;
+            }
+            if (front_lum > 0.22f && ring_lum > 0.22f) {
+                lum += 0.22f;
+                if (lum > 1.0f) lum = 1.0f;
+            }
+            if (lum <= 0.06f) continue;
+        }
+
+        char ch;
+        if (is_ring) {
+            ch = px->ring_ch;
+        } else {
+            int jitter = (fl & BH_JITTER) ? 1 : 0;
+            int r_idx = (int)(lum * (float)BH_RAMP_MAX) - jitter;
+            if (r_idx < 0) r_idx = 0;
+            if (r_idx > BH_RAMP_MAX) r_idx = BH_RAMP_MAX;
+            ch = BH_RAMP[r_idx];
+        }
+
+        int lut_idx = (int)(lum * 255.0f);
+        if (lut_idx < 0) lut_idx = 0;
+        if (lut_idx > 255) lut_idx = 255;
+        RGB col = cache->lut[lut_idx];
+
+        Cell *dst = &cells[px->idx];
+        dst->ch = ch;
+        dst->r = col.r;
+        dst->g = col.g;
+        dst->b = col.b;
     }
 }
 
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
-                           int cols, int rows, double elapsed) {
+                           const BhCache *bh_cache, int cols, int rows, double elapsed) {
     if (scene_id == SCENE_BLACKHOLE) {
-        /* 1.44 rad/s matches the graceful Keplerian swirl speed of the Python version. */
-        generate_blackhole(cells, lum_buf, cols, rows, elapsed * 1.44, 17.0, 0.21);
+        generate_blackhole_fast(cells, bh_cache, cols, rows, (float)(elapsed * 1.44));
     } else {
-        /* 2*pi * 18 / 60 = 1.885 rad/s matches the Python swimming cadence. */
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
 }
@@ -790,11 +941,13 @@ typedef struct {
     float *lum;
     float *rmap;
     char *out;
+    BhCache bh;
     int cols;
     int rows;
 } Buffers;
 
 static bool alloc_buffers(Buffers *b, int cols, int rows) {
+    memset(b, 0, sizeof(*b));
     size_t total = (size_t)cols * (size_t)rows;
     b->cur = calloc(total, sizeof(Cell));
     b->prev = calloc(total, sizeof(Cell));
@@ -808,6 +961,7 @@ static bool alloc_buffers(Buffers *b, int cols, int rows) {
         return false;
     }
     build_radial_map(b->rmap, cols, rows);
+    build_blackhole_cache(&b->bh, cols, rows, 17.0, 0.21);
     return true;
 }
 
@@ -818,6 +972,7 @@ static void free_buffers(Buffers *b) {
     free(b->lum);
     free(b->rmap);
     free(b->out);
+    free_blackhole_cache(&b->bh);
     memset(b, 0, sizeof(*b));
 }
 
@@ -826,11 +981,13 @@ static void free_buffers(Buffers *b) {
  * ============================================================================ */
 
 static int run_benchmark(int frames, int cols, int rows) {
+    double t_init0 = now_monotonic();
     Buffers b;
     if (!alloc_buffers(&b, cols, rows)) {
         fprintf(stderr, "Out of memory\n");
         return 1;
     }
+    double init_ms = (now_monotonic() - t_init0) * 1000.0;
 
     const int total = cols * rows;
     const double dt = 1.0 / 60.0;
@@ -838,6 +995,8 @@ static int run_benchmark(int frames, int cols, int rows) {
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
            cols, rows, total, frames);
+    printf("  One-time init   : %.2f ms (BH active pixels: %d / %d = %.1f%%)\n",
+           init_ms, b.bh.pixel_count, total, 100.0 * b.bh.pixel_count / total);
 
     for (int sc = 0; sc < 2; sc++) {
         double t_gen = 0.0, t_enc = 0.0;
@@ -845,7 +1004,7 @@ static int run_benchmark(int frames, int cols, int rows) {
         long long dirty_sum = 0;
         for (int f = 0; f < frames; f++) {
             double t0 = now_monotonic();
-            generate_scene(sc, b.cur, b.lum, cols, rows, f * dt);
+            generate_scene(sc, b.cur, b.lum, &b.bh, cols, rows, f * dt);
             double t1 = now_monotonic();
             int dirty = 0;
             size_t nb = encode_diff(b.cur, b.prev, cols, rows, f == 0, b.out, &dirty);
@@ -872,8 +1031,8 @@ static int run_benchmark(int frames, int cols, int rows) {
     size_t tr_bytes = 0;
     for (int f = 0; f < tf; f++) {
         double t0 = now_monotonic();
-        generate_scene(SCENE_JELLYFISH, b.cur, b.lum, cols, rows, f * dt);
-        generate_scene(SCENE_BLACKHOLE, b.aux, b.lum, cols, rows, f * dt);
+        generate_scene(SCENE_JELLYFISH, b.cur, b.lum, &b.bh, cols, rows, f * dt);
+        generate_scene(SCENE_BLACKHOLE, b.aux, b.lum, &b.bh, cols, rows, f * dt);
         blend_transition(b.cur, b.cur, b.aux, b.rmap, total, (double)f / (tf - 1));
         size_t nb = encode_diff(b.cur, b.prev, cols, rows, f == 0, b.out, NULL);
         double t1 = now_monotonic();
@@ -1004,7 +1163,7 @@ int main(int argc, char **argv) {
         }
 
         if (!in_transition) {
-            generate_scene(cur_scene, b.cur, b.lum, b.cols, b.rows, elapsed);
+            generate_scene(cur_scene, b.cur, b.lum, &b.bh, b.cols, b.rows, elapsed);
             hold_elapsed += dt;
             if (forced_scene < 0 && hold_elapsed >= hold_seconds) {
                 in_transition = true;
@@ -1016,8 +1175,8 @@ int main(int argc, char **argv) {
             double progress = trans_elapsed / transition_seconds;
             if (progress > 1.0) progress = 1.0;
 
-            generate_scene(cur_scene, b.cur, b.lum, b.cols, b.rows, elapsed);
-            generate_scene(next_scene, b.aux, b.lum, b.cols, b.rows, elapsed);
+            generate_scene(cur_scene, b.cur, b.lum, &b.bh, b.cols, b.rows, elapsed);
+            generate_scene(next_scene, b.aux, b.lum, &b.bh, b.cols, b.rows, elapsed);
             blend_transition(b.cur, b.cur, b.aux, b.rmap, b.cols * b.rows, progress);
 
             if (progress >= 1.0) {
