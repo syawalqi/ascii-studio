@@ -417,18 +417,6 @@ def generate_desert_grid(cols: int, rows: int, t: float) -> tuple[list[str], lis
                 grid_col[idx] = col
                 grid_lum[idx] = 0.20
 
-        # Place the Bedouin guide + camel caravan walking along dune layer 1!
-        if layer_idx == 1:
-            guide_u = (0.50 - t * 0.004) % 0.88 + 0.04
-            gc = int(guide_u * cols)
-            gr = int(_dune_y(guide_u, 1)[0] * rows) + 1
-            _draw_guide(grid_ch, grid_col, grid_lum, cols, rows, gc, gr)
-            for k in range(3):
-                u = (0.57 + k * 0.105 - t * 0.004) % 0.90 + 0.05
-                cc = int(u * cols)
-                cr = int(_dune_y(u, 1)[0] * rows) + 1
-                _draw_camel(grid_ch, grid_col, grid_lum, cols, rows, cc, cr, with_rider=(k != 1))
-
         # Place the tranquil turquoise desert oasis & date palms in the valley of dune layer 2!
         if layer_idx == 2:
             oasis_cx = cols * 0.32
