@@ -119,23 +119,23 @@ static const RGB KOI_RIPPLE_STOPS[6] = {
     {196, 242, 255},
 };
 
-/* Spinning 3D Rose palettes: deep velvet burgundy -> crimson -> neon rose-blush + emerald stem */
+/* Spinning 3D Rose palettes: deep velvet crimson (no pink!) + natural botanical forest green */
 static const RGB ROSE_PETAL_STOPS[6] = {
-    {48, 6, 20},
-    {112, 12, 42},
-    {184, 24, 68},
-    {238, 56, 108},
-    {255, 134, 174},
-    {255, 224, 236},
+    {24, 2, 4},
+    {66, 5, 8},
+    {122, 9, 13},
+    {178, 14, 18},
+    {224, 22, 24},
+    {250, 52, 42},
 };
 
 static const RGB ROSE_STEM_STOPS[6] = {
-    {8, 36, 24},
-    {14, 72, 46},
-    {22, 122, 76},
-    {42, 178, 112},
-    {106, 226, 162},
-    {198, 252, 224},
+    {8, 18, 6},
+    {16, 36, 12},
+    {28, 62, 18},
+    {44, 92, 26},
+    {68, 124, 38},
+    {104, 158, 56},
 };
 
 static volatile sig_atomic_t g_stop = 0;
@@ -1090,6 +1090,52 @@ static inline void project_rose_pt(double x, double y, double z,
     *out_nz = nz2;
 }
 
+static void draw_rose_leaflet(Cell *cells, float *zbuf, int cols, int rows,
+                              double ox, double oy, double oz,
+                              double yaw, double pitch, double len_max, double width_max,
+                              double cos_ry, double sin_ry, double cos_rx, double sin_rx,
+                              double cos_rz, double sin_rz,
+                              double cx, double cy, double scale, double aspect,
+                              double lx, double ly, double lz) {
+    double cyaw = cos(yaw), syaw = sin(yaw);
+    double cp = cos(pitch), sp = sin(pitch);
+
+    for (int vi = 0; vi <= 18; vi++) {
+        double v = (double)vi / 18.0;
+        double len = len_max * v;
+        double half_w = width_max * sin(v * M_PI) * (1.0 - 0.14 * v);
+        double arch = 0.045 * sin(v * M_PI) - 0.07 * v * v;
+
+        for (int ui = -7; ui <= 7; ui++) {
+            double u = (double)ui / 7.0;
+            double lx0 = len * cp - arch * sp;
+            double ly0 = len * sp + arch * cp + (1.0 - u * u) * 0.018;
+            double lz0 = u * half_w;
+
+            double px = ox + lx0 * cyaw - lz0 * syaw;
+            double pz = oz + lx0 * syaw + lz0 * cyaw;
+            double py = oy + ly0;
+
+            double nx = -0.20 * cyaw, ny = 0.94, nz = -0.20 * syaw;
+            int sc, sr;
+            float sz;
+            double rnx, rny, rnz;
+            project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                            cx, cy, scale, aspect, &sc, &sr, &sz, nx, ny, nz, &rnx, &rny, &rnz);
+
+            double ndl = fabs(rnx * lx + rny * ly + rnz * lz);
+            double vein = (fabs(u) < 0.13) ? 0.16 : 0.0;
+            double edge = (fabs(u) > 0.86) ? 0.18 : 0.0;
+            double lum = clampd(0.18 + 0.56 * ndl + vein + edge, 0.10, 0.92);
+            int r_idx = (int)(lum * JF_RAMP_MAX);
+            if (r_idx < 1) r_idx = 1;
+            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+            plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, JF_RAMP[r_idx],
+                      sample_stops(ROSE_STEM_STOPS, 6, lum));
+        }
+    }
+}
+
 static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows, double t) {
     int total = cols * rows;
     for (int i = 0; i < total; i++) {
@@ -1101,49 +1147,33 @@ static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows,
     }
 
     const double cx = cols * 0.50;
-    const double cy = rows * 0.44;
+    const double cy = rows * 0.36;
     const double aspect = 1.65;
-    double s1 = rows * 0.34;
-    double s2 = (cols / aspect) * 0.22;
+    double s1 = rows * 0.31;
+    double s2 = (cols / aspect) * 0.21;
     const double scale = s1 < s2 ? s1 : s2;
 
-    /* Smooth continuous 3D spin + gentle viewing tilt so the inner spiral is visible. */
-    const double rot_y = t * 0.58;
-    const double rot_x = 0.46 + 0.08 * sin(t * 0.45);
-    const double rot_z = -0.14 + 0.04 * cos(t * 0.35);
+    /* Smooth continuous 3D spin; subtle viewing angle so full crimson rosette faces us cleanly. */
+    const double rot_y = t * 0.48;
+    const double rot_x = 0.22 + 0.05 * sin(t * 0.40);
+    const double rot_z = 0.02 * cos(t * 0.32);
 
     const double cos_ry = cos(rot_y), sin_ry = sin(rot_y);
     const double cos_rx = cos(rot_x), sin_rx = sin(rot_x);
     const double cos_rz = cos(rot_z), sin_rz = sin(rot_z);
 
-    /* Key light direction (upper-left-front) */
-    const double lx = -0.45, ly = 0.68, lz = 0.58;
+    /* Dramatic studio key light (upper-left-front) */
+    const double lx = -0.38, ly = 0.65, lz = 0.66;
 
-    /* 1. Sparse glowing rose-gold & crimson embers drifting softly in the dark space. */
-    for (int i = 0; i < 80; i++) {
-        double bx = (((i * 137 + 19) % 997) / 997.0);
-        double by = fmod((((i * 83 + 31) % 991) / 991.0) - t * (0.015 + (i % 5) * 0.004) + 10.0, 1.0);
-        int px = (int)((bx + 0.012 * sin(t * 0.8 + i)) * cols);
-        int py = (int)(by * rows);
-        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
-        double tw = 0.5 + 0.5 * sin(t * 1.5 + i * 1.3);
-        if (tw < 0.38) continue;
-        double b = 0.22 + 0.52 * tw;
-        RGB base = (i % 3 != 0) ? (RGB){255, 118, 168} : (RGB){255, 204, 154};
-        RGB col = {(uint8_t)(base.r * b), (uint8_t)(base.g * b), (uint8_t)(base.b * b)};
-        char ch = (tw > 0.90) ? '*' : ((tw > 0.68) ? '+' : '.');
-        plot_zbuf(cells, zbuf, cols, rows, px, py, -10.0f, ch, col);
-    }
-
-    /* 2. Curved 3D Emerald Stem (descending gracefully below the bloom). */
-    const int stem_steps = 85;
+    /* 1. Slender Upright Botanical Stem + Tiny Crimson Thorns. */
+    const int stem_steps = 110;
     const int stem_ring = 14;
     for (int i = 0; i < stem_steps; i++) {
         double sf = (double)i / (double)(stem_steps - 1);
-        double sy = -0.04 - sf * 1.50;
-        double sx_c = 0.14 * sin(sf * 2.4);
-        double sz_c = 0.06 * cos(sf * 2.1);
-        double rad = 0.052 * (1.0 - 0.18 * sf);
+        double sy = -0.18 - sf * 1.72;
+        double sx_c = 0.035 * sin(sf * 2.8);
+        double sz_c = 0.025 * cos(sf * 2.3);
+        double rad = 0.044 * (1.0 - 0.14 * sf);
 
         for (int k = 0; k < stem_ring; k++) {
             double a = ((double)k / (double)stem_ring) * (2.0 * M_PI);
@@ -1160,73 +1190,99 @@ static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows,
 
             double ndl = rnx * lx + rny * ly + rnz * lz;
             if (ndl < 0.0) ndl = 0.0;
-            double rim = pow(clampd(1.0 - fabs(rnz), 0.0, 1.0), 1.6) * 0.55;
-            double lum = clampd(0.20 + 0.55 * ndl + rim, 0.12, 0.95);
+            double rim = pow(clampd(1.0 - fabs(rnz), 0.0, 1.0), 1.8) * 0.35;
+            double lum = clampd(0.18 + 0.58 * ndl + rim, 0.10, 0.88);
             int r_idx = (int)(lum * JF_RAMP_MAX);
             if (r_idx < 1) r_idx = 1;
             if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
             plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, JF_RAMP[r_idx],
                       sample_stops(ROSE_STEM_STOPS, 6, lum));
         }
-    }
 
-    /* 3. Two Sculpted 3D Rose Leaves branching gracefully off the stem. */
-    for (int li = 0; li < 2; li++) {
-        double side = (li == 0) ? 1.0 : -1.0;
-        double base_sf = (li == 0) ? 0.38 : 0.62;
-        double base_y = -0.04 - base_sf * 1.50;
-        double base_x = 0.14 * sin(base_sf * 2.4);
-        double base_z = 0.06 * cos(base_sf * 2.1);
-        double leaf_ang = (li == 0) ? 0.35 : (M_PI + 0.45);
-        double c_la = cos(leaf_ang), s_la = sin(leaf_ang);
-
-        for (int vi = 0; vi <= 24; vi++) {
-            double v = (double)vi / 24.0;
-            double len = 0.64 * v;
-            double half_w = 0.20 * sin(v * M_PI) * (1.0 - 0.18 * v);
-            /* Subtle serrated edge modulation */
-            double droop = -0.18 * v * v + 0.08 * v;
-
-            for (int ui = -9; ui <= 9; ui++) {
-                double u = (double)ui / 9.0;
-                double lx_loc = len;
-                double lz_loc = u * half_w;
-                double ly_loc = droop + (1.0 - u * u) * 0.035;
-
-                double px = base_x + lx_loc * c_la - lz_loc * s_la;
-                double pz = base_z + lx_loc * s_la + lz_loc * c_la;
-                double py = base_y + ly_loc;
-
-                /* Upward-facing leaf normal */
-                double nx = -0.25 * c_la * side, ny = 0.92, nz = -0.25 * s_la * side;
+        /* Tiny curved crimson thorns spaced along the lower half of the stem */
+        if (i > 42 && i < 102 && (i % 13 == 0)) {
+            double ta = (i * 2.1);
+            double cta = cos(ta), sta = sin(ta);
+            for (int tk = 1; tk <= 5; tk++) {
+                double tf = (double)tk / 5.0;
+                double px = sx_c + (rad + 0.055 * tf) * cta;
+                double pz = sz_c + (rad + 0.055 * tf) * sta;
+                double py = sy - 0.025 * tf * tf;
                 int sc, sr;
                 float sz;
                 double rnx, rny, rnz;
                 project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
-                                cx, cy, scale, aspect, &sc, &sr, &sz, nx, ny, nz, &rnx, &rny, &rnz);
-
-                double ndl = fabs(rnx * lx + rny * ly + rnz * lz);
-                double vein = (fabs(u) < 0.14) ? 0.22 : 0.0;
-                double edge = (fabs(u) > 0.85) ? 0.25 : 0.0;
-                double lum = clampd(0.22 + 0.50 * ndl + vein + edge, 0.14, 0.96);
-                int r_idx = (int)(lum * JF_RAMP_MAX);
-                if (r_idx < 1) r_idx = 1;
-                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
-                plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, JF_RAMP[r_idx],
-                          sample_stops(ROSE_STEM_STOPS, 6, lum));
+                                cx, cy, scale, aspect, &sc, &sr, &sz, cta, 0.2, sta, &rnx, &rny, &rnz);
+                plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, (tf > 0.6) ? ',' : '/',
+                          (RGB){132, 26, 22});
             }
         }
     }
 
-    /* 4. Five Green Sepals cupping the underside of the bloom. */
-    for (int sp = 0; sp < 5; sp++) {
-        double a = sp * (2.0 * M_PI / 5.0) + 0.3;
+    /* 2. Four Compound Rose Leaf Branches (each with petiole twig + 3 leaflets!). */
+    const double br_sf[4]    = {0.26, 0.38, 0.62, 0.72};
+    const double br_yaw[4]   = {2.85, 0.25, 3.05, -0.35};
+    const double br_pitch[4] = {-0.18, -0.25, -0.32, -0.28};
+    const double br_len[4]   = {0.42, 0.38, 0.56, 0.48};
+
+    for (int bi = 0; bi < 4; bi++) {
+        double sf = br_sf[bi];
+        double by = -0.18 - sf * 1.72;
+        double bx = 0.035 * sin(sf * 2.8);
+        double bz = 0.025 * cos(sf * 2.3);
+        double yaw = br_yaw[bi];
+        double pitch = br_pitch[bi];
+        double cyaw = cos(yaw), syaw = sin(yaw);
+        double cp = cos(pitch), sp = sin(pitch);
+        double blen = br_len[bi];
+
+        /* Draw thin side twig (petiole) */
+        for (int ti = 1; ti <= 18; ti++) {
+            double tf = (double)ti / 18.0;
+            double d = tf * blen;
+            double px = bx + d * cp * cyaw;
+            double pz = bz + d * cp * syaw;
+            double py = by + d * sp;
+            int sc, sr;
+            float sz;
+            double rnx, rny, rnz;
+            project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                            cx, cy, scale, aspect, &sc, &sr, &sz, 0.0, 1.0, 0.0, &rnx, &rny, &rnz);
+            plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, '-', sample_stops(ROSE_STEM_STOPS, 6, 0.55));
+        }
+
+        /* Terminal leaflet at tip of twig */
+        double tip_x = bx + blen * cp * cyaw;
+        double tip_z = bz + blen * cp * syaw;
+        double tip_y = by + blen * sp;
+        draw_rose_leaflet(cells, zbuf, cols, rows, tip_x, tip_y, tip_z,
+                          yaw, pitch - 0.10, 0.44, 0.16,
+                          cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                          cx, cy, scale, aspect, lx, ly, lz);
+
+        /* Two lateral leaflets halfway along the twig */
+        double mid_x = bx + blen * 0.52 * cp * cyaw;
+        double mid_z = bz + blen * 0.52 * cp * syaw;
+        double mid_y = by + blen * 0.52 * sp;
+        draw_rose_leaflet(cells, zbuf, cols, rows, mid_x, mid_y, mid_z,
+                          yaw + 0.92, pitch + 0.05, 0.34, 0.13,
+                          cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                          cx, cy, scale, aspect, lx, ly, lz);
+        draw_rose_leaflet(cells, zbuf, cols, rows, mid_x, mid_y, mid_z,
+                          yaw - 0.92, pitch - 0.12, 0.34, 0.13,
+                          cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
+                          cx, cy, scale, aspect, lx, ly, lz);
+    }
+
+    /* 3. Five Green Sepals cupping the underside of the bloom. */
+    for (int sp_i = 0; sp_i < 5; sp_i++) {
+        double a = sp_i * (2.0 * M_PI / 5.0) + 0.4;
         double ca = cos(a), sa = sin(a);
         for (int vi = 0; vi <= 14; vi++) {
             double v = (double)vi / 14.0;
-            double rad = 0.06 + 0.42 * v;
-            double py = -0.05 + 0.10 * sin(v * M_PI * 0.75) - 0.14 * v * v;
-            double half_w = 0.095 * (1.0 - v * 0.85) * sin(v * M_PI * 0.85 + 0.2);
+            double rad = 0.05 + 0.38 * v;
+            double py = -0.22 + 0.06 * sin(v * M_PI * 0.7) - 0.18 * v * v;
+            double half_w = 0.08 * (1.0 - v * 0.85) * sin(v * M_PI * 0.85 + 0.2);
             for (int ui = -4; ui <= 4; ui++) {
                 double u = (double)ui / 4.0;
                 double px = rad * ca - (u * half_w) * sa;
@@ -1236,7 +1292,7 @@ static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows,
                 double rnx, rny, rnz;
                 project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
                                 cx, cy, scale, aspect, &sc, &sr, &sz, ca, -0.5, sa, &rnx, &rny, &rnz);
-                double lum = clampd(0.30 + 0.45 * fabs(rnx * lx + rny * ly + rnz * lz), 0.16, 0.85);
+                double lum = clampd(0.24 + 0.45 * fabs(rnx * lx + rny * ly + rnz * lz), 0.14, 0.78);
                 int r_idx = (int)(lum * JF_RAMP_MAX);
                 if (r_idx < 1) r_idx = 1;
                 if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
@@ -1246,62 +1302,77 @@ static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows,
         }
     }
 
-    /* 5. Sculpted 3D Rose Bloom: 34 Golden-Angle Spiraling Cupped Petals! */
-    const int num_petals = 34;
+    /* 4. Lush Velvet Crimson Rose Bloom: 44 Tightly-Nested Cupped Spiral Petals!
+     *    Tilted slightly forward (~48 deg) so the iconic spiral heart faces the viewer. */
+    const double bloom_tilt = 0.82;
+    const double c_bt = cos(bloom_tilt), s_bt = sin(bloom_tilt);
+    const double bloom_cy = 0.28;
+
+    const int num_petals = 44;
     const double golden_angle = 2.3999632297;
-    const double breathe = 1.0 + 0.035 * sin(t * 1.1);
+    const double breathe = 1.0 + 0.025 * sin(t * 0.9);
 
     for (int p = 0; p < num_petals; p++) {
-        double f = (double)p / (double)(num_petals - 1); /* 0 = tight inner bud, 1 = wide outer petal */
+        double f = (double)p / (double)(num_petals - 1); /* 0 = tight center vortex, 1 = broad outer cup */
         double phi = p * golden_angle;
         double c_phi = cos(phi), s_phi = sin(phi);
 
-        /* Inner petals stand upright in a tight spiral; outer petals open gracefully outward */
-        double open_ang = (0.12 + 1.05 * pow(f, 0.86)) * breathe;
+        /* Inner petals stand tightly upright in a spiral; outer petals open into a full rosette */
+        double open_ang = (0.10 + 1.18 * pow(f, 0.90)) * breathe;
         double c_op = cos(open_ang), s_op = sin(open_ang);
 
-        double petal_len = 0.36 + 0.64 * pow(f, 0.72);
-        double petal_w = 0.24 + 0.48 * pow(f, 0.76);
-        double base_r = 0.03 + 0.14 * f;
-        double base_y = 0.08 - 0.08 * f;
+        double petal_len = 0.30 + 0.62 * pow(f, 0.68);
+        double petal_w = 0.22 + 0.48 * pow(f, 0.65);
+        double base_r = 0.018 + 0.11 * f;
+        double base_y = 0.05 - 0.14 * f;
 
-        const int v_steps = 24;
+        const int v_steps = 22;
         const int u_steps = 22;
 
         for (int vi = 0; vi <= v_steps; vi++) {
-            double v = (double)vi / (double)v_steps; /* 0 = base, 1 = curled outer rim */
-            double w_v = petal_w * pow(sin(v * M_PI * 0.86), 0.62) * (1.0 - 0.08 * v);
-            /* Classic rose petal outward curl along the upper rim! */
-            double curl_t = (v > 0.60) ? ((v - 0.60) / 0.40) : 0.0;
-            double curl_out = curl_t * curl_t * (0.14 + 0.18 * f);
+            double v = (double)vi / (double)v_steps;
+            /* Broad, rounded heart-shaped rose petal width */
+            double w_v = petal_w * pow(sin(v * M_PI * 0.88), 0.52) * (1.0 - 0.06 * v);
+            /* Classic rolled-back outer lip */
+            double curl_t = (v > 0.58) ? ((v - 0.58) / 0.42) : 0.0;
+            double curl_out = curl_t * curl_t * (0.14 + 0.20 * f);
 
             for (int ui = 0; ui <= u_steps; ui++) {
-                double u = ((double)ui / (double)u_steps) * 2.0 - 1.0; /* -1..+1 across petal */
+                double u = ((double)ui / (double)u_steps) * 2.0 - 1.0;
                 double abs_u = fabs(u);
 
-                /* Local petal coords: s_len along petal, u_off sideways, cup_off inward */
-                double s_len = v * petal_len;
+                /* Subtle organic central dip at the very top of heart-shaped rose petals */
+                double lip_dip = 1.0 - 0.05 * (1.0 - abs_u * abs_u) * curl_t;
+                double s_len = v * petal_len * lip_dip;
                 double u_off = u * w_v;
-                /* Cupped inward curve + gentle wavy ruffle along the top edge */
-                double ruffle = 0.025 * sin(u * 3.5 + p) * curl_t;
-                double cup_in = (1.0 - u * u) * 0.13 * petal_len * sin(v * M_PI) - curl_out * (1.0 - 0.25 * u * u) + ruffle;
 
-                /* Rotate local petal outward by open_ang around tangent axis */
+                /* Deep cupped inward curvature so petals nest tightly around the spiral heart */
+                double cup_in = (1.0 - u * u) * (0.16 + 0.08 * f) * petal_len * sin(v * M_PI)
+                              - curl_out * (1.0 - 0.22 * u * u);
+
                 double rad_r = base_r + s_len * s_op - cup_in * c_op;
                 double y_loc = base_y + s_len * c_op + cup_in * s_op;
 
-                /* Place around golden-angle spiral azimuth phi */
-                double px = rad_r * c_phi - u_off * s_phi;
-                double pz = rad_r * s_phi + u_off * c_phi;
-                double py = y_loc;
+                /* Local bloom coords before forward bloom tilt */
+                double bx = rad_r * c_phi - u_off * s_phi;
+                double bz = rad_r * s_phi + u_off * c_phi;
+                double by = y_loc;
 
-                /* Approximate outward surface normal for velvety 3D shading */
-                double n_r = c_op + 0.45 * curl_t;
-                double n_y = -s_op + 0.35 * (1.0 - v);
-                double n_t = u * 0.55;
-                double nx = n_r * c_phi - n_t * s_phi;
-                double nz = n_r * s_phi + n_t * c_phi;
-                double ny = n_y;
+                /* Tilt bloom forward toward +Z so viewer looks right into the spiral center! */
+                double px = bx;
+                double py = bloom_cy + (by * c_bt - bz * s_bt);
+                double pz = (by * s_bt + bz * c_bt);
+
+                /* Normal in bloom coords, then tilted by bloom_tilt */
+                double n_r = c_op + 0.50 * curl_t;
+                double n_y = -s_op + 0.40 * (1.0 - v);
+                double n_t = u * 0.60;
+                double bnx = n_r * c_phi - n_t * s_phi;
+                double bnz = n_r * s_phi + n_t * c_phi;
+                double bny = n_y;
+                double nx = bnx;
+                double ny = bny * c_bt - bnz * s_bt;
+                double nz = bny * s_bt + bnz * c_bt;
                 double nlen = sqrt(nx * nx + ny * ny + nz * nz);
                 if (nlen > 1e-6) { nx /= nlen; ny /= nlen; nz /= nlen; }
 
@@ -1311,19 +1382,22 @@ static void generate_spinning_rose(Cell *cells, float *zbuf, int cols, int rows,
                 project_rose_pt(px, py, pz, cos_ry, sin_ry, cos_rx, sin_rx, cos_rz, sin_rz,
                                 cx, cy, scale, aspect, &sc, &sr, &sz, nx, ny, nz, &rnx, &rny, &rnz);
 
-                /* Velvet rose lighting: deep shadow in inner folds + glowing Fresnel curled rims! */
-                double ndl = fabs(rnx * lx + rny * ly + rnz * lz);
-                double fresnel = pow(clampd(1.0 - fabs(rnz), 0.0, 1.0), 1.65);
-                double depth_ao = 0.25 + 0.75 * (0.35 * f + 0.65 * v);
-                double edge_glow = (v > 0.86 || abs_u > 0.88) ? (0.32 * (0.4 + 0.6 * v)) : 0.0;
+                /* High-contrast velvet crimson lighting:
+                 * Deep black-red shadow in inner crevices + vivid scarlet-red curled rims! */
+                double ndl = rnx * lx + rny * ly + rnz * lz;
+                double diff = (ndl > 0.0) ? ndl : (-ndl * 0.35);
+                double fresnel = pow(clampd(1.0 - fabs(rnz), 0.0, 1.0), 1.9);
+                /* Strong crease occlusion near petal base (v -> 0) makes every petal edge pop! */
+                double crease_ao = 0.08 + 0.92 * pow(v, 1.35);
+                double rim_lit = (v > 0.84) ? (0.34 * ((v - 0.84) / 0.16) * (0.45 + 0.55 * diff)) : 0.0;
 
-                double lum = clampd((0.14 + 0.58 * ndl + 0.44 * fresnel) * depth_ao + edge_glow, 0.10, 1.0);
+                double lum = clampd((0.12 + 0.68 * diff + 0.28 * fresnel) * crease_ao + rim_lit, 0.06, 1.0);
 
                 int jitter = (sc * 13 + sr * 29) & 1;
                 int r_idx = (int)(lum * JF_RAMP_MAX) - jitter;
                 if (r_idx < 1) r_idx = 1;
                 if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
-                char ch = (v > 0.93 && lum > 0.75) ? '~' : JF_RAMP[r_idx];
+                char ch = JF_RAMP[r_idx];
 
                 RGB col = sample_stops(ROSE_PETAL_STOPS, 6, lum);
                 plot_zbuf(cells, zbuf, cols, rows, sc, sr, sz, ch, col);
