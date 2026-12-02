@@ -31,6 +31,7 @@ def convert_image_to_ascii_wallpaper(
     font_size: int = 10,
     bg_darkness: float = 0.22,
     bloom_strength: float = 1.05,
+    light_mode: bool = False,
     font_path: str = DEFAULT_FONT,
 ) -> Path:
     """Render an image as a razor-sharp 1920x1080 pure-ASCII wallpaper with bloom."""
@@ -58,16 +59,79 @@ def convert_image_to_ascii_wallpaper(
         top = (src_h - new_h) // 2
         src = src.crop((0, top, src_w, top + new_h))
 
-    # Boost contrast & color slightly so ASCII glyphs stay vivid against dark space.
+    # Boost contrast & color slightly so ASCII glyphs stay vivid.
     vivid = ImageEnhance.Color(src).enhance(1.22)
-    vivid = ImageEnhance.Contrast(vivid).enhance(1.12)
+    vivid = ImageEnhance.Contrast(vivid).enhance(1.14)
 
-    # Downsample to exact ASCII grid for crisp per-cell RGB & luminance sampling.
     small = vivid.resize((cols, rows), Image.Resampling.LANCZOS)
     pix = small.load()
 
-    # Very dark atmospheric backdrop (subtle ghost of source colors so dark foliage feels cohesive,
-    # while every single detail is carried by pure ASCII characters!).
+    ramp_max = len(ASCII_RAMP) - 1
+    luma_grid = [[0.0] * cols for _ in range(rows)]
+    for r in range(rows):
+        row_l = luma_grid[r]
+        for c in range(cols):
+            rr, gg, bb = pix[c, r]
+            row_l[c] = (0.2126 * rr + 0.7152 * gg + 0.0722 * bb) / 255.0
+
+    if light_mode:
+        # Bright sunlit parchment/tinted backdrop + inverted luminance (dark ink on bright sky!).
+        soft_src = vivid.resize((width, height), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=16.0))
+        parchment = Image.new("RGB", (width, height), (248, 242, 232))
+        bg = Image.blend(parchment, soft_src, 0.34)
+        bg = ImageEnhance.Brightness(bg).enhance(1.04)
+
+        glow_src = Image.new("RGB", (width, height), (0, 0, 0))
+        g_draw = ImageDraw.Draw(glow_src)
+        composed = bg.copy()
+        c_draw = ImageDraw.Draw(composed)
+
+        for r in range(rows):
+            py = pad_y + r * cell_h
+            for c in range(cols):
+                rr, gg, bb = pix[c, r]
+                lum = luma_grid[r][c]
+                px = pad_x + c * cell_w
+
+                if lum > 0.90:
+                    # Bright sun & water sparkle highlights
+                    ch = "*" if lum > 0.96 else "."
+                    c_draw.text((px, py), ch, font=font, fill=(255, 250, 228))
+                    g_draw.text((px, py), "@", font=font, fill=(255, 240, 185))
+                    continue
+
+                # Darker regions get denser ASCII ink; bright sky gets airy sparse dots.
+                darkness = max(0.0, min(0.999, (1.0 - lum) ** 0.85))
+                if darkness < 0.07:
+                    continue
+                ch = ASCII_RAMP[max(1, int(darkness * ramp_max))]
+
+                if 1 <= c < cols - 1 and 1 <= r < rows - 1:
+                    gx = luma_grid[r][c + 1] - luma_grid[r][c - 1]
+                    gy = luma_grid[r + 1][c] - luma_grid[r - 1][c]
+                    if abs(gx) + abs(gy) > 0.40 and darkness > 0.16:
+                        if abs(gx) > abs(gy) * 1.8:
+                            ch = "|"
+                        elif abs(gy) > abs(gx) * 1.8:
+                            ch = "-" if darkness < 0.45 else "="
+                        elif (gx > 0) == (gy > 0):
+                            ch = "/"
+                        else:
+                            ch = "\\"
+
+                # Deepen ink slightly so ASCII characters read crisply on the bright sunlit backdrop.
+                ink_mul = 0.78 if lum > 0.55 else 0.88
+                c_draw.text((px, py), ch, font=font, fill=(int(rr * ink_mul), int(gg * ink_mul), int(bb * ink_mul)))
+
+        sun_bloom = glow_src.filter(ImageFilter.GaussianBlur(radius=24.0))
+        sun_bloom = ImageEnhance.Brightness(sun_bloom).enhance(0.75 * bloom_strength)
+        composed = ImageChops.screen(composed, sun_bloom)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        composed.save(out_path, format="PNG", optimize=True)
+        return out_path
+
+    # Dark-mode composition (default): dark backdrop + luminous glowing ASCII + multi-pass bloom.
     bg = vivid.resize((width, height), Image.Resampling.LANCZOS)
     bg = bg.filter(ImageFilter.GaussianBlur(radius=14.0))
     bg = ImageEnhance.Brightness(bg).enhance(bg_darkness)
@@ -76,16 +140,6 @@ def convert_image_to_ascii_wallpaper(
     glow_src = Image.new("RGB", (width, height), (0, 0, 0))
     t_draw = ImageDraw.Draw(text_layer)
     g_draw = ImageDraw.Draw(glow_src)
-
-    ramp_max = len(ASCII_RAMP) - 1
-
-    # Precompute per-cell luminance for fast edge-aware ASCII glyph selection.
-    luma_grid = [[0.0] * cols for _ in range(rows)]
-    for r in range(rows):
-        row_l = luma_grid[r]
-        for c in range(cols):
-            rr, gg, bb = pix[c, r]
-            row_l[c] = (0.2126 * rr + 0.7152 * gg + 0.0722 * bb) / 255.0
 
     for r in range(rows):
         py = pad_y + r * cell_h
@@ -159,6 +213,7 @@ def main() -> None:
     parser.add_argument("--font-size", type=int, default=10)
     parser.add_argument("--bg-darkness", type=float, default=0.20)
     parser.add_argument("--bloom", type=float, default=1.05)
+    parser.add_argument("--light", action="store_true", help="Light-mode inverted luminance (dark ASCII ink on bright sky)")
     args = parser.parse_args()
 
     saved = convert_image_to_ascii_wallpaper(
@@ -169,6 +224,7 @@ def main() -> None:
         font_size=args.font_size,
         bg_darkness=args.bg_darkness,
         bloom_strength=args.bloom,
+        light_mode=args.light,
     )
     print(f"Saved {saved.resolve()} ({args.width}x{args.height})")
 
