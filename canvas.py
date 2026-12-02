@@ -40,22 +40,34 @@ class AsciiCanvas:
         self.chars: list[str] = [" "] * self.size
         self.zbuf: list[float] = [-1e9] * self.size
         self.intensity: list[float] = [0.0] * self.size
-        self.colors: list[int] = [-1] * self.size  # Optional explicit ANSI 256-color (-1 = use theme)
+        self.colors: list[int] = [-1] * self.size  # Optional explicit ANSI 256-color fg (-1 = use theme)
+        self.bg_colors: list[int] = [-1] * self.size  # Optional explicit ANSI 256-color bg (-1 = default)
 
     def clear(self) -> None:
         self.chars = [" "] * self.size
         self.zbuf = [-1e9] * self.size
         self.intensity = [0.0] * self.size
         self.colors = [-1] * self.size
+        self.bg_colors = [-1] * self.size
 
-    def put(self, x: int, y: int, ch: str, intensity: float = 0.7, color: int = -1) -> None:
+    def put(self, x: int, y: int, ch: str, intensity: float = 0.7, color: int = -1, bg: int = -1) -> None:
         if 0 <= x < self.width and 0 <= y < self.height:
             idx = y * self.width + x
             self.chars[idx] = ch
             self.intensity[idx] = intensity
             self.colors[idx] = color
+            self.bg_colors[idx] = bg
 
-    def plot_z(self, x: int, y: int, inv_z: float, ch: str, intensity: float, color: int = -1) -> None:
+    def plot_z(
+        self,
+        x: int,
+        y: int,
+        inv_z: float,
+        ch: str,
+        intensity: float,
+        color: int = -1,
+        bg: int = -1,
+    ) -> None:
         if 0 <= x < self.width and 0 <= y < self.height:
             idx = y * self.width + x
             if inv_z > self.zbuf[idx]:
@@ -63,6 +75,7 @@ class AsciiCanvas:
                 self.chars[idx] = ch
                 self.intensity[idx] = intensity
                 self.colors[idx] = color
+                self.bg_colors[idx] = bg
 
     def to_plain_text(self) -> str:
         w = self.width
@@ -76,28 +89,34 @@ class AsciiCanvas:
         chars = self.chars
         intens = self.intensity
         colors = self.colors
+        bg_colors = self.bg_colors
 
         out: list[str] = ["\x1b[H"]
         for y in range(self.height):
             row_start = y * w
-            last_col = -1
+            last_fg = -2
+            last_bg = -2
             parts: list[str] = []
             for x in range(w):
                 idx = row_start + x
                 ch = chars[idx]
+                bg = bg_colors[idx]
+                if bg != last_bg:
+                    parts.append("\x1b[49m" if bg < 0 else f"\x1b[48;5;{bg}m")
+                    last_bg = bg
                 if ch == " ":
                     parts.append(" ")
                     continue
                 explicit = colors[idx]
                 if explicit >= 0:
-                    col = explicit
+                    fg = explicit
                 else:
                     val = intens[idx]
                     ci = 0 if val <= 0.0 else (p_max if val >= 1.0 else int(val * p_max))
-                    col = palette[ci]
-                if col != last_col:
-                    parts.append(f"\x1b[38;5;{col}m")
-                    last_col = col
+                    fg = palette[ci]
+                if fg != last_fg:
+                    parts.append(f"\x1b[38;5;{fg}m")
+                    last_fg = fg
                 parts.append(ch)
             parts.append("\x1b[0m")
             out.append("".join(parts))
