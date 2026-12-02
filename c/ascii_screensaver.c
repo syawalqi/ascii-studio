@@ -1735,7 +1735,7 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
                 if (lum > 0.88f) lum = 0.88f;
                 char ch = (lum > 0.58f) ? '=' : ((lum > 0.36f) ? '-' : '.');
                 plot_max(cells, lum_buf, cols, rows, c, r, ch,
-                         lut_lookup(SAKURA_LUT, lum), 0.56f * lum);
+                         lut_lookup(CYAN_LUT, lum), 0.56f * lum);
             } else if (w > 0.52f) {
                 float lum = (w - 0.50f) * 1.55f * (0.35f + 0.65f * depth);
                 if (lum < 0.12f) lum = 0.12f;
@@ -1757,7 +1757,7 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             if ((unsigned)r >= (unsigned)rows) continue;
             if (r == top_r) {
                 float lit = (float)(0.42 + 0.35 * (1.0 - u));
-                RGB rim = lerp_rgb_f(silver_col(lit), lut_lookup(SAKURA_LUT, 0.62f), 0.28f);
+                RGB rim = lerp_rgb_f(silver_col(lit), lut_lookup(CYAN_LUT, 0.62f), 0.28f);
                 plot_max(cells, lum_buf, cols, rows, c, r, (c % 2 == 0) ? '_' : '~', rim, 0.82f);
             } else if (((c + r * 3) % 3) == 0) {
                 float lit = (float)(0.14 + 0.16 * (1.0 - (double)(r - top_r) / (double)(bot_r - top_r + 1)));
@@ -1799,7 +1799,7 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             double a = (double)dx / (double)(hw + 1);
             float lit = (float)clampd(0.32 + 0.42 * (1.0 - fabs(a)) + 0.25 * a, 0.18, 0.94);
             char ch = is_lash ? '=' : ((abs(dx) == hw) ? '|' : ((i % 4 == 0) ? ':' : 'i'));
-            RGB col = lerp_rgb_f(silver_col(lit), (RGB){215, 168, 165}, 0.22f);
+            RGB col = lerp_rgb_f(silver_col(lit), (RGB){160, 198, 228}, 0.22f);
             plot_max(cells, lum_buf, cols, rows, sc + dx, sr, ch, col, 0.92f);
         }
     }
@@ -1885,9 +1885,9 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             else if (lum > 0.36f) ch = ':';
             else ch = '.';
 
-            RGB col = lut_lookup(SAKURA_LUT, lum);
+            RGB col = lut_lookup(CYAN_LUT, lum);
             if (lum > 0.86f) {
-                col = lerp_rgb_f(col, (RGB){255, 236, 245}, (lum - 0.86f) * 5.0f);
+                col = lerp_rgb_f(col, (RGB){226, 246, 255}, (lum - 0.86f) * 5.0f);
             }
             plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.90f + 0.15f * lum);
         }
