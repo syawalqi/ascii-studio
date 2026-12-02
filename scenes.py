@@ -7,8 +7,8 @@ import math
 import random
 from typing import Callable
 
+from blackhole import render_blackhole
 from canvas import AsciiCanvas, DONUT_RAMP, RenderParams
-from snowy_night import render_snowy_night
 
 
 def _light_dir(light_angle: float) -> tuple[float, float, float]:
@@ -260,87 +260,7 @@ def render_knot(canvas: AsciiCanvas, params: RenderParams) -> None:
 
 
 # =====================================================================
-# 4. SWIRLING BLACK HOLE & ACCRETION DISK
-# =====================================================================
-
-_STARS = [
-    ((i * 73 % 997) / 997.0, (i * 199 % 991) / 991.0, (i * 37 % 100) / 100.0)
-    for i in range(75)
-]
-
-
-def render_blackhole(canvas: AsciiCanvas, params: RenderParams) -> None:
-    """Swirling relativistic accretion disk, lensed photon ring, and starfield."""
-    w, h = canvas.width, canvas.height
-    cx, cy = w * 0.5, h * 0.5
-    t = params.time
-    tilt = 0.32 + 0.18 * math.sin(params.rot_x)
-    disk_scale = min(w * 0.42, h * 0.86)
-    horizon_r = disk_scale * 0.24
-
-    # 1. Background twinkling starfield.
-    for sx_n, sy_n, phase in _STARS:
-        sx = int(sx_n * w)
-        sy = int(sy_n * h)
-        twinkle = 0.5 + 0.5 * math.sin(t * 2.6 + phase * 20.0)
-        ch = "*" if twinkle > 0.88 else ("+" if twinkle > 0.65 else ".")
-        canvas.plot_z(sx, sy, 0.01, ch, 0.25 + 0.55 * twinkle)
-
-    # 2. Event horizon shadow sphere (occludes stars & back of disk).
-    hr_x = int(horizon_r * 2.0)
-    hr_y = int(horizon_r)
-    for dy in range(-hr_y - 1, hr_y + 2):
-        for dx in range(-hr_x - 1, hr_x + 2):
-            nx = dx / max(1.0, horizon_r * 2.0)
-            ny = dy / max(1.0, horizon_r)
-            d = math.hypot(nx, ny)
-            if d < 0.94:
-                canvas.plot_z(int(cx + dx), int(cy + dy), 0.20, " ", 0.0)
-            elif d <= 1.10:
-                # Bright photon ring right around the event horizon.
-                shimmer = 0.75 + 0.25 * math.sin(math.atan2(ny, nx) * 5.0 - t * 4.0)
-                ch = "@" if shimmer > 0.85 else ("#" if shimmer > 0.6 else "*")
-                canvas.plot_z(int(cx + dx), int(cy + dy), 0.21, ch, shimmer)
-
-    # 3. Swirling 3D accretion disk + gravitational-lensing upper/lower arcs.
-    rings = 26
-    ang_steps = 110
-    two_pi = 2.0 * math.pi
-    for r_i in range(rings):
-        frac = r_i / (rings - 1)
-        radius = horizon_r * (1.22 + frac * 2.4)
-        # Inner orbits spin faster (Keplerian velocity).
-        spin_speed = (1.8 / (0.35 + frac)) * (1.0 if params.auto_spin else 0.0)
-        for a_i in range(ang_steps):
-            ang = a_i * two_pi / ang_steps + t * spin_speed + params.rot_y
-            ca, sa = math.cos(ang), math.sin(ang)
-
-            # Spiral plasma density streaks.
-            spiral = 0.5 + 0.5 * math.sin(ang * 3.0 - frac * 11.0 + t * 2.0)
-            # Doppler beaming: left side moving toward viewer is brighter.
-            doppler = 0.65 - 0.35 * ca
-            lum = max(0.05, min(0.99, (1.0 - frac * 0.65) * (0.45 + 0.55 * spiral) * (0.7 + 0.55 * doppler)))
-            ch, intens = _ramp_char(lum)
-
-            # Main tilted equatorial disk.
-            sx = int(cx + ca * radius * 2.0)
-            sy = int(cy + sa * radius * tilt)
-            depth = 0.25 + sa * 0.12  # Front (sa > 0) draws over horizon; back hides behind.
-            canvas.plot_z(sx, sy, depth, ch, intens)
-
-            # Gravitationally lensed image of the back of the disk bending over & under the hole.
-            if sa < -0.05 and frac < 0.72:
-                bend = (-sa) * (1.0 - frac * 0.55)
-                arc_r = horizon_r * (1.08 + frac * 0.75)
-                lx_s = int(cx + ca * arc_r * 2.0)
-                ly_top = int(cy - bend * arc_r * 1.15)
-                ly_bot = int(cy + bend * arc_r * 0.92)
-                canvas.plot_z(lx_s, ly_top, 0.22, ch, intens * 0.9)
-                canvas.plot_z(lx_s, ly_bot, 0.22, ch, intens * 0.68)
-
-
-# =====================================================================
-# 5. 3D PERSPECTIVE OCEAN WAVES
+# 4. 3D PERSPECTIVE OCEAN WAVES
 # =====================================================================
 
 def render_ocean(canvas: AsciiCanvas, params: RenderParams) -> None:
@@ -454,11 +374,10 @@ class SceneSpec:
 
 
 SCENES: list[SceneSpec] = [
-    SceneSpec("snowy", "SNOWY NIGHT", "amber", render_snowy_night),
+    SceneSpec("blackhole", "BLACK HOLE", "amber", render_blackhole),
     SceneSpec("donut", "3D DONUT", "crt", render_donut),
     SceneSpec("cube", "3D CUBE", "amber", render_cube),
     SceneSpec("knot", "TREFOIL KNOT", "cyber", render_knot),
-    SceneSpec("blackhole", "BLACK HOLE", "amber", render_blackhole),
     SceneSpec("ocean", "3D OCEAN", "cyber", render_ocean),
     SceneSpec("fire", "ASCII FIRE", "fire", render_fire),
 ]
