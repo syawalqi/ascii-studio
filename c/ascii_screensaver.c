@@ -1,5 +1,5 @@
 /*
- * Pure-ASCII Real-Time 60 FPS Screensaver (C11)
+ * Pure-ASCII Real-Time 60 FPS Screensaver (C23)
  *
  * Cycles seamlessly between:
  *   1. Bioluminescent Deep-Sea Jellyfish (translucent 3D Fresnel bell, oral arms, 14 beaded tentacles)
@@ -18,7 +18,6 @@
 
 #include <math.h>
 #include <signal.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,8 +54,8 @@ enum SceneId {
 };
 
 /* Jellyfish organic ramp & palettes */
-static const char JF_RAMP[] = " .,:;!iltrfvxcnuoae8B$#@";
-static const int JF_RAMP_MAX = (int)(sizeof(JF_RAMP) - 2); /* 23 */
+static constexpr char JF_RAMP[] = " .,:;!iltrfvxcnuoae8B$#@";
+static constexpr int JF_RAMP_MAX = (int)(sizeof(JF_RAMP) - 2); /* 23 */
 
 static const RGB CYAN_STOPS[6] = {
     {12, 32, 68},
@@ -77,8 +76,8 @@ static const RGB VIOLET_STOPS[6] = {
 };
 
 /* Black hole organic ramp & Blue Quasar palette */
-static const char BH_RAMP[] = ".:;!litrfvxcznuoae8B$#@Q";
-static const int BH_RAMP_MAX = (int)(sizeof(BH_RAMP) - 2); /* 23 */
+static constexpr char BH_RAMP[] = ".:;!litrfvxcznuoae8B$#@Q";
+static constexpr int BH_RAMP_MAX = (int)(sizeof(BH_RAMP) - 2); /* 23 */
 
 static const RGB BLUE_QUASAR_STOPS[7] = {
     {12, 24, 68},

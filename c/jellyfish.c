@@ -21,7 +21,6 @@
 
 #include <math.h>
 #include <signal.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,8 +49,8 @@ typedef struct {
     uint8_t b;
 } Cell;
 
-static const char ORGANIC_RAMP[] = " .,:;!iltrfvxcnuoae8B$#@";
-static const int RAMP_MAX = (int)(sizeof(ORGANIC_RAMP) - 2); /* 23 */
+static constexpr char ORGANIC_RAMP[] = " .,:;!iltrfvxcnuoae8B$#@";
+static constexpr int RAMP_MAX = (int)(sizeof(ORGANIC_RAMP) - 2); /* 23 */
 
 static const RGB CYAN_STOPS[6] = {
     {12, 32, 68},

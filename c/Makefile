@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -O3 -march=native -std=c11 -Wall -Wextra -Wpedantic
+CFLAGS = -O3 -march=native -std=c23 -Wall -Wextra -Wpedantic
 LDFLAGS = -lm
 
 all: ascii-screensaver jellyfish
