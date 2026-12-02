@@ -1603,31 +1603,41 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
         plot_max(cells, lum_buf, cols, rows, px, py, '+', silver_col(tw), 0.60f);
     }
 
-    /* 2. Crisp Crescent Moon (upper-right) with faint stipple halo. */
+    /* 2. Large Luminous Full Moon (upper-right) with subtle lunar maria & soft halo. */
     const double moon_x = cols * 0.77;
-    const double moon_y = rows * 0.21;
-    const double moon_r = rows * 0.088;
-    const int mr_pad = (int)(moon_r * 1.85) + 2;
-    const int mc_pad = (int)(moon_r * aspect * 1.85) + 2;
+    const double moon_y = rows * 0.22;
+    const double moon_r = rows * 0.125;
+    const int mr_pad = (int)(moon_r * 1.75) + 2;
+    const int mc_pad = (int)(moon_r * aspect * 1.75) + 2;
     for (int r = (int)moon_y - mr_pad; r <= (int)moon_y + mr_pad; r++) {
         if ((unsigned)r >= (unsigned)horizon) continue;
         double dy = (r + 0.5) - moon_y;
         for (int c = (int)moon_x - mc_pad; c <= (int)moon_x + mc_pad; c++) {
             if ((unsigned)c >= (unsigned)cols) continue;
             double dx = ((c + 0.5) - moon_x) / aspect;
-            double d = hypot(dx, dy) / moon_r;
-            if (d > 1.75) continue;
+            double nx = dx / moon_r;
+            double ny = dy / moon_r;
+            double d = hypot(nx, ny);
+            if (d > 1.70) continue;
 
-            double d_cut = hypot(dx + moon_r * 0.38, dy + moon_r * 0.05) / (moon_r * 0.90);
-            if (d <= 1.0 && d_cut >= 1.0) {
-                double rim = clampd((d_cut - 1.0) * 6.0, 0.4, 1.0);
-                float lum = (float)clampd(0.72 + 0.28 * rim - 0.10 * d, 0.55, 1.0);
-                char ch = (lum > 0.88f) ? 'o' : ((lum > 0.72f) ? ':' : '.');
-                plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.96f);
-            } else if (d > 1.0) {
-                double glow = exp(-((d - 1.0) * 3.0) * ((d - 1.0) * 3.0)) * 0.24;
-                if (glow > 0.05 && ((c + r) & 1) == 0 && ((c * 3 + r * 5) % 3 == 0)) {
-                    plot_max(cells, lum_buf, cols, rows, c, r, '.', silver_col((float)(glow * 1.6)), (float)glow);
+            if (d <= 1.0) {
+                double z = sqrt(clampd(1.0 - d * d, 0.0, 1.0));
+                /* Delicate lunar maria (darker basalt plains) + spherical limb lighting */
+                double maria = 0.5 + 0.30 * sin(nx * 4.2 + 0.7) * cos(ny * 3.8 - 0.5)
+                             + 0.20 * sin((nx - ny) * 6.5 + 1.2);
+                double crater = (maria > 0.62) ? (maria - 0.62) * 0.65 : 0.0;
+                double rim = pow(1.0 - z, 1.6) * 0.22;
+                float lum = (float)clampd(0.42 + 0.52 * pow(z, 0.55) - crater + rim, 0.30, 1.0);
+                int jitter = (c * 13 + r * 29) & 1;
+                int r_idx = (int)(lum * (float)JF_RAMP_MAX) - jitter;
+                if (r_idx < 3) r_idx = 3;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                plot_max(cells, lum_buf, cols, rows, c, r, JF_RAMP[r_idx], silver_col(lum), 0.96f);
+            } else {
+                double glow = exp(-((d - 1.0) * 3.2) * ((d - 1.0) * 3.2)) * 0.30;
+                if (glow > 0.045 && ((c + r) & 1) == 0) {
+                    char ch = (glow > 0.16) ? ':' : '.';
+                    plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col((float)(glow * 1.8)), (float)glow);
                 }
             }
         }
@@ -1710,20 +1720,25 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             float pink_ref = (dx_p < 1.8f) ? expf(-(dx_p * dx_p) * 1.8f) * pink_fade : 0.0f;
 
             if (moon_ref > 0.22f && (w > 0.08f || ((r & 1) == 0 && w > -0.20f))) {
-                float ww = w + 0.35f; if (ww < 0.0f) ww = 0.0f; if (ww > 1.0f) ww = 1.0f;
+                float ww = w + 0.35f;
+                if (ww < 0.0f) ww = 0.0f;
+                if (ww > 1.0f) ww = 1.0f;
                 float lum = moon_ref * (0.55f + 0.45f * ww);
-                if (lum < 0.22f) lum = 0.22f; if (lum > 0.98f) lum = 0.98f;
+                if (lum < 0.22f) lum = 0.22f;
+                if (lum > 0.98f) lum = 0.98f;
                 char ch = (lum > 0.78f) ? '=' : ((lum > 0.50f) ? '-' : '.');
                 plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.62f * lum);
             } else if (pink_ref > 0.24f && w > 0.16f) {
                 float lum = pink_ref * (0.50f + 0.50f * w);
-                if (lum < 0.18f) lum = 0.18f; if (lum > 0.88f) lum = 0.88f;
+                if (lum < 0.18f) lum = 0.18f;
+                if (lum > 0.88f) lum = 0.88f;
                 char ch = (lum > 0.58f) ? '=' : ((lum > 0.36f) ? '-' : '.');
                 plot_max(cells, lum_buf, cols, rows, c, r, ch,
                          lut_lookup(SAKURA_LUT, lum), 0.56f * lum);
             } else if (w > 0.52f) {
                 float lum = (w - 0.50f) * 1.55f * (0.35f + 0.65f * depth);
-                if (lum < 0.12f) lum = 0.12f; if (lum > 0.62f) lum = 0.62f;
+                if (lum < 0.12f) lum = 0.12f;
+                if (lum > 0.62f) lum = 0.62f;
                 char ch = (lum > 0.42f) ? '~' : ((lum > 0.25f) ? '-' : '.');
                 plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.36f * lum);
             }
