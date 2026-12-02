@@ -37,12 +37,25 @@ def _sample_stops(stops: list[RGB], u: float) -> RGB:
     return _lerp_rgb(stops[idx], stops[idx + 1], scaled - idx)
 
 
+def _disk_plasma_periodic(radius: float, angle: float, phase: float, doppler_x: float, max_r: float = 4.2) -> float:
+    """Dual-phase flow-map blend: continuous Keplerian swirl that loops 100% seamlessly over [0, 2*pi)."""
+    u0 = (phase / (2.0 * math.pi)) % 1.0
+    u1 = (u0 + 0.5) % 1.0
+    # Smooth triangle weight: 1.0 when u0 wraps (hiding u0's reset), 0.0 when u1 wraps (hiding u1's reset).
+    w1 = abs(2.0 * u0 - 1.0)
+    period = 4.8
+    p0 = _disk_plasma(radius, angle, u0 * period, doppler_x, max_r=max_r)
+    p1 = _disk_plasma(radius, angle, u1 * period, doppler_x, max_r=max_r)
+    return p0 * (1.0 - w1) + p1 * w1
+
+
 def generate_blackhole_grid(
     cols: int,
     rows: int,
     t: float = 2.4,
     tilt_deg: float = 17.0,
     inclination: float = 0.21,
+    periodic: bool = False,
 ) -> tuple[list[str], list[RGB], list[float]]:
     """Generate an ultra-dense 24-bit RGB 17-deg tilted Blue Gargantua Black Hole."""
     total = cols * rows
@@ -75,7 +88,7 @@ def generate_blackhole_grid(
         srw = int(cy + uy * (1.0 + defl))
         if 0 <= sc < cols and 0 <= srw < rows:
             idx = srw * cols + sc
-            tw = 0.5 + 0.5 * math.sin(t * 1.9 + ((i * 19) % 100) / 14.0)
+            tw = 0.5 + 0.5 * math.sin((t if periodic else t * 1.9) + ((i * 19) % 100) / 14.0)
             if tw < 0.22:
                 continue
             grid_ch[idx] = "*" if tw > 0.88 else ("+" if tw > 0.62 else ".")
@@ -104,7 +117,10 @@ def generate_blackhole_grid(
             ang_disk = math.atan2(yd, rx)
 
             # A. Swirling Keplerian accretion disk + Doppler beaming
-            disk_lum = _disk_plasma(r_disk, ang_disk, t, rx, max_r=max_disk_r)
+            if periodic:
+                disk_lum = _disk_plasma_periodic(r_disk, ang_disk, t, rx, max_r=max_disk_r)
+            else:
+                disk_lum = _disk_plasma(r_disk, ang_disk, t, rx, max_r=max_disk_r)
             if r < 1.0:
                 front_lum = 0.0 if yd <= 0.0 else disk_lum * min(1.0, yd / 0.24)
             else:
@@ -117,14 +133,17 @@ def generate_blackhole_grid(
                 arch_ang = math.atan2(-abs(ry) - 0.12, rx)
                 arch_weight = 0.96 if ry < 0 else 0.64
                 arch_env = math.sin(min(1.0, abs(ry) / max(0.15, r)) * (math.pi * 0.5)) ** 0.65
-                lensed_lum = _disk_plasma(arch_r, arch_ang, t, rx, max_r=3.7) * arch_weight * arch_env
+                if periodic:
+                    lensed_lum = _disk_plasma_periodic(arch_r, arch_ang, t, rx, max_r=3.7) * arch_weight * arch_env
+                else:
+                    lensed_lum = _disk_plasma(arch_r, arch_ang, t, rx, max_r=3.7) * arch_weight * arch_env
 
             # C. Thin blazing photon ring with directional tangent strokes (/ | \ -)
             ring_lum = 0.0
             if 0.91 <= r <= 1.16:
                 rd = abs(r - 1.00)
                 ang_r = math.atan2(ry, rx)
-                hot = 0.86 + 0.14 * math.sin(ang_r * 3.0 - t * 4.0)
+                hot = 0.86 + 0.14 * math.sin(ang_r * 3.0 - (t * 2.0 if periodic else t * 4.0))
                 dop_r = 0.94 - 0.14 * (rx / max(0.2, r))
                 ring_lum = math.exp(-((rd * 16.5) ** 2)) * 0.98 * hot * dop_r
 

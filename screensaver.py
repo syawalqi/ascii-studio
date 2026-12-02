@@ -56,12 +56,11 @@ def _has_keypress() -> bool:
 
 
 def _gen_scene_grid(scene_id: str, cols: int, rows: int, phase: float) -> tuple[list[str], list[RGB]]:
-    """Generate one frame for a seamless periodic loop (phase in [0, 2*pi))."""
+    """Generate one frame for a 100% mathematically seamless periodic loop (phase in [0, 2*pi))."""
     if scene_id == "blackhole":
-        # Map phase cleanly to continuous time for smooth Keplerian swirl.
-        ch, col, _ = generate_blackhole_grid(cols, rows, t=phase * 1.45, tilt_deg=17.0, inclination=0.21)
+        ch, col, _ = generate_blackhole_grid(cols, rows, t=phase, tilt_deg=17.0, inclination=0.21, periodic=True)
         return (ch, col)
-    ch, col, _ = generate_jellyfish_grid(cols, rows, t=phase * 1.0, tilt_deg=-13.0)
+    ch, col, _ = generate_jellyfish_grid(cols, rows, t=phase, tilt_deg=-13.0)
     return (ch, col)
 
 
@@ -137,7 +136,7 @@ def run_screensaver_60fps(
     scene_ids: list[str] | None = None,
     hold_seconds: float = 16.0,
     transition_seconds: float = 1.25,
-    loop_frames: int = 48,
+    loop_frames: int = 60,
 ) -> None:
     """Run locked 60 FPS 24-bit TrueColor screensaver with smooth cross-dissolve transitions."""
     scenes = [s for s in (scene_ids or ["jellyfish", "blackhole"]) if s in ("jellyfish", "blackhole")]
@@ -177,9 +176,9 @@ def run_screensaver_60fps(
             return (ansi, ch, col)
 
         cur_idx = random.randrange(len(scenes))
-        # Animation plays at 24 logical animation frames/sec smoothly interpolated/paced at 60 FPS!
+        # 60-frame seamless loop at 18 logical frames/sec (~3.33s full organic cycle), paced at 60 FPS.
         target_dt = 1.0 / 60.0
-        anim_fps = 24.0
+        anim_fps = 18.0
         sim_t = 0.0
         hold_elapsed = 0.0
         in_transition = False

@@ -70,8 +70,8 @@ def generate_jellyfish_grid(
     sin_t = math.sin(tilt_rad)
     ramp_max = len(ORGANIC_RAMP) - 1
 
-    # Subtle swimming pulse (expands/contracts bell slightly over time t)
-    pulse = 1.0 + 0.045 * math.sin(t * 2.2)
+    # Subtle swimming pulse (exact integer harmonics so t=0..2*pi loops 100% seamlessly!)
+    pulse = 1.0 + 0.045 * math.sin(t)
     bell_rx = pulse
     bell_ry = 0.78 / pulse
 
@@ -81,7 +81,7 @@ def generate_jellyfish_grid(
         py = int((((i * 83 + 31) % 991) / 991.0) * rows)
         if not (0 <= px < cols and 0 <= py < rows):
             continue
-        tw = 0.5 + 0.5 * math.sin(t * 1.8 + i * 0.9)
+        tw = 0.5 + 0.5 * math.sin(t + i * 0.9)
         if tw < 0.35:
             continue
         idx = py * cols + px
@@ -117,8 +117,8 @@ def generate_jellyfish_grid(
             # Local jellyfish coords (y increases downward below bell rim at y ≈ 0.08)
             ly = 0.06 + frac * length
             wave = (
-                math.sin(frac * freq * math.pi - t * 2.2 + phase) * amp * (0.25 + 0.95 * frac)
-                + math.sin(frac * 5.2 - t * 3.1 + phase * 1.4) * 0.04 * frac
+                math.sin(frac * freq * math.pi - t + phase) * amp * (0.25 + 0.95 * frac)
+                + math.sin(frac * 5.2 - t * 2.0 + phase * 1.4) * 0.04 * frac
             )
             lx = anchor_x * (1.0 - 0.14 * frac) + wave
 
@@ -135,10 +135,10 @@ def generate_jellyfish_grid(
                 col = _sample_stops(_VIOLET_STOPS if ti % 3 == 0 else _CYAN_STOPS, min(1.0, lum + 0.15))
                 plot_max(sc, sr, "*" if lum > 0.72 else "o", col, lum)
             else:
-                lum = (0.22 + 0.50 * fade) * (0.75 + 0.25 * math.sin(frac * 12.0 - t * 3.0 + ti))
+                lum = (0.22 + 0.50 * fade) * (0.75 + 0.25 * math.sin(frac * 12.0 - t * 2.0 + ti))
                 if lum < 0.08:
                     continue
-                slope = math.cos(frac * freq * math.pi - t * 2.2 + phase)
+                slope = math.cos(frac * freq * math.pi - t + phase)
                 ch = "/" if slope < -0.35 else ("\\" if slope > 0.35 else ("|" if lum > 0.40 else ":"))
                 col = _sample_stops(_CYAN_STOPS if (ti % 2 == 0) else _VIOLET_STOPS, lum)
                 plot_max(sc, sr, ch, col, lum)
@@ -151,10 +151,10 @@ def generate_jellyfish_grid(
         for s in range(steps):
             frac = s / max(1, steps - 1)
             ly = 0.02 + frac * arm_len
-            sway = math.sin(frac * 4.8 - t * 2.1 + ai * 1.35) * (0.14 + 0.20 * frac)
+            sway = math.sin(frac * 4.8 - t + ai * 1.35) * (0.14 + 0.20 * frac)
             lx_center = ax * (1.0 - 0.18 * frac) + sway
             # Frilly ribbon width narrows gracefully toward the trailing tip
-            half_w = (0.13 + 0.05 * math.sin(frac * 14.0 - t * 3.0 + ai)) * (1.0 - frac * 0.72)
+            half_w = (0.13 + 0.05 * math.sin(frac * 14.0 - t * 2.0 + ai)) * (1.0 - frac * 0.72)
             px_span = max(1, int(round(half_w * bell_r * aspect)))
 
             for dx_i in range(-px_span, px_span + 1):
