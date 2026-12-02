@@ -51,7 +51,9 @@ enum SceneId {
     SCENE_BLACKHOLE = 1,
     SCENE_KOI = 2,
     SCENE_EARTH = 3,
-    SCENE_COUNT = 4
+    SCENE_BONSAI = 4,
+    SCENE_FERN = 5,
+    SCENE_COUNT = 6
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -118,11 +120,52 @@ static const RGB KOI_RIPPLE_STOPS[6] = {
     {196, 242, 255},
 };
 
+/* Flora palettes: Night Sakura Bonsai (plum-sakura, dark bark, indigo pot) & Bioluminescent Fern */
+static const RGB SAKURA_STOPS[6] = {
+    {52, 16, 38},
+    {112, 34, 76},
+    {178, 62, 118},
+    {232, 112, 164},
+    {255, 174, 212},
+    {255, 232, 244},
+};
+
+static const RGB BARK_STOPS[6] = {
+    {24, 14, 10},
+    {48, 30, 20},
+    {78, 50, 34},
+    {112, 76, 52},
+    {148, 106, 76},
+    {184, 142, 108},
+};
+
+static const RGB POT_STOPS[6] = {
+    {12, 26, 48},
+    {20, 48, 82},
+    {32, 76, 122},
+    {52, 114, 168},
+    {92, 162, 212},
+    {168, 218, 248},
+};
+
+static const RGB FERN_STOPS[6] = {
+    {10, 42, 24},
+    {18, 84, 46},
+    {28, 138, 76},
+    {44, 198, 122},
+    {106, 242, 178},
+    {212, 255, 234},
+};
+
 static RGB CYAN_LUT[256];
 static RGB VIOLET_LUT[256];
 static RGB KOI_GOLD_LUT[256];
 static RGB KOI_RUBY_LUT[256];
 static RGB KOI_RIPPLE_LUT[256];
+static RGB SAKURA_LUT[256];
+static RGB BARK_LUT[256];
+static RGB POT_LUT[256];
+static RGB FERN_LUT[256];
 static bool g_luts_ready = false;
 
 static volatile sig_atomic_t g_stop = 0;
@@ -165,6 +208,10 @@ static void init_palettes(void) {
         KOI_GOLD_LUT[i]   = sample_stops(KOI_GOLD_STOPS, 6, u);
         KOI_RUBY_LUT[i]   = sample_stops(KOI_RUBY_STOPS, 6, u);
         KOI_RIPPLE_LUT[i] = sample_stops(KOI_RIPPLE_STOPS, 6, u);
+        SAKURA_LUT[i]     = sample_stops(SAKURA_STOPS, 6, u);
+        BARK_LUT[i]       = sample_stops(BARK_STOPS, 6, u);
+        POT_LUT[i]        = sample_stops(POT_STOPS, 6, u);
+        FERN_LUT[i]       = sample_stops(FERN_STOPS, 6, u);
     }
     g_luts_ready = true;
 }
@@ -1500,6 +1547,341 @@ static void generate_earth_fast(Cell *cells, const EarthCache *ec, int cols, int
     }
 }
 
+/* ============================================================================
+ * Scene 5: Night Sakura Bonsai (Gnarled Trunk + Swaying Blossom Pads + Petals)
+ * ============================================================================ */
+
+static void bonsai_draw_branch(Cell *cells, float *lum_buf, int cols, int rows,
+                               double x0, double y0, double x1, double y1,
+                               double w0, double w1, double aspect) {
+    int steps = (int)(hypot((x1 - x0) / aspect, y1 - y0) * 2.4) + 2;
+    for (int i = 0; i <= steps; i++) {
+        double u = (double)i / (double)steps;
+        double x = x0 + (x1 - x0) * u;
+        double y = y0 + (y1 - y0) * u;
+        double w = w0 + (w1 - w0) * u;
+        int rw = (int)llround(w * aspect);
+        if (rw < 1) rw = 1;
+        int sr = (int)llround(y);
+        for (int dx = -rw; dx <= rw; dx++) {
+            double a = (double)dx / (double)rw;
+            double z = sqrt(clampd(1.0 - a * a, 0.0, 1.0));
+            double bark_n = 0.5 + 0.5 * sin(y * 1.1 + (x + dx) * 0.45);
+            double lit = clampd(0.24 + 0.56 * z - 0.22 * a + 0.14 * bark_n, 0.12, 0.96);
+            int r_idx = (int)(lit * JF_RAMP_MAX);
+            if (r_idx < 1) r_idx = 1;
+            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+            char ch = (abs(dx) == rw) ? ((dx < 0) ? '(' : ')') : JF_RAMP[r_idx];
+            plot_max(cells, lum_buf, cols, rows, (int)llround(x) + dx, sr, ch,
+                     lut_lookup(BARK_LUT, (float)lit), (float)(0.55 + 0.35 * lit));
+        }
+    }
+}
+
+static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, double t) {
+    clear_grid(cells, lum_buf, cols * rows);
+
+    const double cx = cols * 0.50;
+    const double aspect = 1.65;
+    double s1 = rows * 0.0145;
+    double s2 = (cols / aspect) * 0.0092;
+    const double sc = s1 < s2 ? s1 : s2; /* Unit scale: ~52 units tall */
+    const double pot_top = rows * 0.77;
+
+    /* 1. Glazed Indigo Ceramic Bonsai Pot + Emerald Moss Mound. */
+    const double pot_h = 11.0 * sc;
+    const int pr0 = (int)llround(pot_top);
+    const int pr1 = (int)llround(pot_top + pot_h);
+    for (int r = pr0; r <= pr1; r++) {
+        double u = (double)(r - pr0) / (pot_h > 1.0 ? pot_h : 1.0);
+        double hw = ((r <= pr0 + 1) ? 26.0 : (23.5 - u * 4.5)) * sc * aspect;
+        int c0 = (int)llround(cx - hw);
+        int c1 = (int)llround(cx + hw);
+        for (int c = c0; c <= c1; c++) {
+            double a = ((double)c - cx) / (hw > 1.0 ? hw : 1.0);
+            double rim_hi = (r <= pr0 + 1) ? 0.24 : 0.0;
+            double lit = clampd(0.62 - a * 0.34 - u * 0.24 + rim_hi, 0.14, 0.98);
+            int r_idx = (int)(lit * JF_RAMP_MAX);
+            if (r_idx < 1) r_idx = 1;
+            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+            char ch = (r <= pr0 + 1) ? '=' : JF_RAMP[r_idx];
+            if (fabs(u - 0.38) < 0.09 && fabs(a) < 0.85 && (c % 7 == 0)) ch = '*';
+            plot_max(cells, lum_buf, cols, rows, c, r, ch,
+                     lut_lookup(POT_LUT, (float)lit), 0.75f);
+        }
+    }
+
+    /* Soft glowing moss & soil rim at the top of the pot */
+    int moss_hw = (int)llround(22.5 * sc * aspect);
+    for (int c = (int)cx - moss_hw; c <= (int)cx + moss_hw; c++) {
+        double a = ((double)c - cx) / (moss_hw > 1 ? moss_hw : 1);
+        int mh = (int)llround((1.8 * sc) * (1.0 - a * a) * (0.65 + 0.35 * sin(c * 0.35)));
+        for (int dy = 0; dy <= mh; dy++) {
+            double lit = clampd(0.38 + 0.35 * (1.0 - a * a) - 0.15 * dy, 0.16, 0.85);
+            plot_max(cells, lum_buf, cols, rows, c, pr0 - 1 - dy,
+                     (dy == mh) ? ',' : ':', lut_lookup(FERN_LUT, (float)lit), 0.65f);
+        }
+    }
+
+    /* 2. Sculpted Gnarled S-Curved Trunk & Sweeping Branches. */
+    enum { TRUNK_N = 40 };
+    double tx[TRUNK_N + 1], ty[TRUNK_N + 1], tw[TRUNK_N + 1];
+    for (int i = 0; i <= TRUNK_N; i++) {
+        double u = (double)i / (double)TRUNK_N;
+        double sway = sin(t * 0.9) * 0.55 * u * u * sc * aspect;
+        tx[i] = cx + (sin(u * 4.2) * 10.5 * (0.35 + u) - u * 4.5) * sc * aspect + sway;
+        ty[i] = pot_top - u * 29.0 * sc;
+        tw[i] = (3.8 - u * 2.7) * sc;
+    }
+    for (int i = 0; i < TRUNK_N; i++) {
+        bonsai_draw_branch(cells, lum_buf, cols, rows,
+                           tx[i], ty[i], tx[i + 1], ty[i + 1], tw[i], tw[i + 1], aspect);
+    }
+
+    /* 5 sweeping primary branches reaching out to each sakura cloud pad */
+    const int br_idx[5] = {15, 22, 29, 34, 40};
+    const double br_dx[5] = {21.0, -25.0, 23.0, -16.0, -4.0};
+    const double br_dy[5] = {-12.0, -21.0, -26.0, -31.0, -37.0};
+    const double br_w[5]  = {1.45, 1.55, 1.35, 1.10, 1.00};
+
+    double pad_x[5], pad_y[5];
+    for (int bi = 0; bi < 5; bi++) {
+        double x0 = tx[br_idx[bi]], y0 = ty[br_idx[bi]];
+        double sway = sin(t * 1.15 + bi * 1.3) * 0.9 * sc * aspect;
+        double x1 = cx + br_dx[bi] * sc * aspect + sway;
+        double y1 = pot_top + br_dy[bi] * sc;
+        double xm = (x0 + x1) * 0.5;
+        double ym = y1 + (y0 - y1) * 0.34;
+        bonsai_draw_branch(cells, lum_buf, cols, rows, x0, y0, xm, ym, br_w[bi] * sc, br_w[bi] * 0.65 * sc, aspect);
+        bonsai_draw_branch(cells, lum_buf, cols, rows, xm, ym, x1, y1, br_w[bi] * 0.65 * sc, 0.35 * sc, aspect);
+        pad_x[bi] = x1;
+        pad_y[bi] = y1 - 2.0 * sc;
+    }
+
+    /* 3. Layered Cloud-Shaped Luminous Sakura Blossom Pads (tight bounding boxes!). */
+    const double pad_rx[5] = {11.5, 13.5, 13.0, 10.0, 15.5};
+    const double pad_ry[5] = {4.4,  5.2,  5.0,  4.0,  5.8};
+
+    for (int pi = 0; pi < 5; pi++) {
+        double px = pad_x[pi];
+        double py = pad_y[pi];
+        double rx = pad_rx[pi] * sc * aspect;
+        double ry = pad_ry[pi] * sc;
+        double sway = sin(t * 1.35 + pi * 1.7) * (1.2 * sc * aspect);
+
+        int r0 = (int)floor(py - ry - 2.0); if (r0 < 0) r0 = 0;
+        int r1 = (int)ceil(py + ry + 1.0);  if (r1 >= rows) r1 = rows - 1;
+        int c0 = (int)floor(px - rx - 3.0); if (c0 < 0) c0 = 0;
+        int c1 = (int)ceil(px + rx + 3.0);  if (c1 >= cols) c1 = cols - 1;
+
+        for (int r = r0; r <= r1; r++) {
+            float yy = (float)(r - py);
+            float flat_y = (yy > 0.0f) ? (yy * 1.75f) : yy;
+            float ny = flat_y / (float)(ry > 1.0 ? ry : 1.0);
+            float ny2 = ny * ny;
+            if (ny2 > 1.35f) continue;
+
+            float row_sway = (float)(sway * clampd((-yy + ry) / (2.0 * ry), 0.0, 1.0));
+            for (int c = c0; c <= c1; c++) {
+                float nx = ((float)c - (float)px - row_sway) / (float)(rx > 1.0 ? rx : 1.0);
+                float d = sqrtf(nx * nx + ny2);
+                if (d > 1.18f) continue;
+
+                /* Fast multi-sine organic blossom cloud noise */
+                float fx = (float)c * 0.16f + (float)t * 0.45f;
+                float fy = (float)r * 0.34f - (float)t * 0.18f;
+                float n = 0.50f + 0.28f * sinf(fx + cosf(fy * 1.3f + (float)pi))
+                        + 0.22f * cosf(fx * 2.1f - fy * 1.7f + (float)pi * 2.0f);
+
+                if (d + (0.50f - n) * 0.44f > 1.0f) continue;
+
+                float top_hi = (float)((-yy + ry) / (2.0 * ry));
+                float shimmer = 0.06f * sinf((float)t * 2.4f + (float)c * 0.25f + (float)r * 0.5f);
+                float lum = 0.24f + 0.52f * top_hi + 0.34f * (n - 0.35f) + shimmer;
+                if (lum < 0.12f) lum = 0.12f;
+                if (lum > 1.0f) lum = 1.0f;
+
+                char ch;
+                if (n > 0.78f && top_hi > 0.55f) ch = '*';
+                else if (n > 0.62f) ch = '@';
+                else if (n > 0.48f) ch = '%';
+                else if (n > 0.34f) ch = '&';
+                else ch = ':';
+
+                plot_max(cells, lum_buf, cols, rows, c, r, ch,
+                         lut_lookup(SAKURA_LUT, lum), 0.90f + 0.15f * lum);
+            }
+        }
+    }
+
+    /* 4. Thirty-six drifting glowing sakura petals floating gracefully into the night. */
+    for (int i = 0; i < 36; i++) {
+        double per = 5.5 + (i % 7) * 1.15;
+        double ph = ((i * 73) % 100) / 100.0;
+        double a = fmod(t / per + ph, 1.0);
+        double start_x = cx + ((((i * 137) % 100) / 100.0) - 0.5) * 62.0 * sc * aspect;
+        double px = start_x + sin(t * 1.4 + i * 1.7) * (5.5 * sc * aspect) + a * (10.0 * sc * aspect);
+        double py = (pot_top - 40.0 * sc) + a * (54.0 * sc);
+        double alpha = sin(a * M_PI);
+        if (alpha < 0.12) continue;
+        float lum = (float)(0.45 + 0.52 * alpha);
+        char ch = (sin(t * 4.5 + i * 2.1) > 0.2) ? '*' : ((i % 2 == 0) ? '~' : '.');
+        plot_max(cells, lum_buf, cols, rows, (int)llround(px), (int)llround(py), ch,
+                 lut_lookup(SAKURA_LUT, lum), 0.85f * lum);
+    }
+}
+
+/* ============================================================================
+ * Scene 6: Bioluminescent Fern Fronds (Recursive Fractal Fiddleheads)
+ * ============================================================================ */
+
+static inline char fern_dir_ch(double c, double s) {
+    double ac = fabs(c), as = fabs(s);
+    if (ac < 0.36) return '|';
+    if (as < 0.32) return '-';
+    return (c * s > 0.0) ? '/' : '\\';
+}
+
+static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
+                      double base_y, double aspect,
+                      double x, double y, double ang, double len, double curl,
+                      double side, int depth, double growth, double tip_boost) {
+    int steps = (int)(len * (depth ? 1.85 : 2.15));
+    if (steps < 4) steps = 4;
+    double ds = len / (double)steps;
+    double alt = 1.0;
+
+    for (int i = 0; i < steps; i++) {
+        double u = (double)i / (double)steps;
+        ang += side * curl * (u * u * u) * 3.8 * ds / (len > 0.1 ? len : 0.1);
+        double c = cos(ang), s = sin(ang);
+        x += c * ds;
+        y += s * ds;
+
+        int sc = (int)llround(x * aspect);
+        int sr = (int)llround(base_y - y);
+        bool tip = (u > 0.78 && curl > 0.9);
+
+        if (depth == 0) {
+            float stem_lum = (float)(0.42 + 0.42 * u + (tip ? 0.16 : 0.0));
+            if (stem_lum > 1.0f) stem_lum = 1.0f;
+            plot_max(cells, lum_buf, cols, rows, sc, sr, fern_dir_ch(c, s),
+                     lut_lookup(FERN_LUT, stem_lum), stem_lum + 0.15f);
+            /* Slight stem thickness near the base */
+            if (u < 0.45) {
+                plot_max(cells, lum_buf, cols, rows, sc + 1, sr, fern_dir_ch(c, s),
+                         lut_lookup(FERN_LUT, stem_lum * 0.85f), stem_lum);
+            }
+            if (u > 0.07 && u < 0.97 && (i % 2 == 0)) {
+                alt = -alt;
+                double env = (0.45 + u * 2.2);
+                if (env > 1.0) env = 1.0;
+                double pl = len * 0.44 * env * pow(1.0 - u, 0.88);
+                if (pl > 1.0) {
+                    fern_walk(cells, lum_buf, cols, rows, base_y, aspect,
+                              x, y, ang + alt * 1.24, pl, curl * 0.85,
+                              (alt > 0.0 ? -1.0 : 1.0) * side, 1, growth, u);
+                }
+            }
+        } else {
+            double w = (1.0 - u) * (len * 0.21 < 2.2 ? len * 0.21 : 2.2);
+            float lum = (float)(0.34 + tip_boost * 0.32 + (1.0 - u) * 0.16 + (tip ? 0.24 : 0.0) + (1.0 - growth) * 0.22);
+            if (lum > 1.0f) lum = 1.0f;
+            RGB col = lut_lookup(FERN_LUT, lum);
+            plot_max(cells, lum_buf, cols, rows, sc, sr, fern_dir_ch(c, s), col, lum);
+
+            if (w > 0.30) {
+                double nx = -s, ny = c;
+                int qmax = (int)ceil(w * 1.9);
+                for (int q = 1; q <= qmax; q++) {
+                    double d = (double)q * 0.5;
+                    if (d > w + 0.15) break;
+                    float flum = lum * (float)(1.0 - 0.30 * (d / (w + 0.2)));
+                    RGB fcol = lut_lookup(FERN_LUT, flum);
+                    char ch = (d < w * 0.55) ? (JF_RAMP[14 + (q & 3)]) : ':';
+                    int sc1 = (int)llround((x + nx * d * 0.62 + c * d * 0.24) * aspect);
+                    int sr1 = (int)llround(base_y - (y + ny * d * 0.62 + s * d * 0.24));
+                    int sc2 = (int)llround((x - nx * d * 0.62 + c * d * 0.24) * aspect);
+                    int sr2 = (int)llround(base_y - (y - ny * d * 0.62 + s * d * 0.24));
+                    plot_max(cells, lum_buf, cols, rows, sc1, sr1, ch, fcol, flum);
+                    plot_max(cells, lum_buf, cols, rows, sc2, sr2, ch, fcol, flum);
+                }
+            }
+        }
+    }
+}
+
+static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, double t) {
+    clear_grid(cells, lum_buf, cols * rows);
+
+    const double aspect = 1.65;
+    const double base_y = rows - 4.0;
+    const double world_w = (double)cols / aspect;
+    const double h_scale = (double)rows * 0.78;
+
+    /* 1. Drifting bioluminescent forest firefly spores in pitch-black space. */
+    for (int i = 0; i < 90; i++) {
+        double bx = (((i * 149 + 23) % 997) / 997.0);
+        double by = fmod((((i * 83 + 41) % 991) / 991.0) - t * (0.012 + (i % 5) * 0.003) + 10.0, 1.0);
+        int px = (int)((bx + 0.014 * sin(t * 0.9 + i)) * cols);
+        int py = (int)(by * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        double tw = 0.5 + 0.5 * sin(t * 1.6 + i * 1.2);
+        if (tw < 0.38) continue;
+        float b = (float)(0.25 + 0.60 * tw);
+        RGB col = (i % 3 != 0) ? lut_lookup(FERN_LUT, 0.55f + 0.45f * b)
+                               : (RGB){(uint8_t)(210 * b), (uint8_t)(248 * b), (uint8_t)(135 * b)};
+        char ch = (tw > 0.90) ? '*' : ((tw > 0.68) ? '+' : '.');
+        plot_max(cells, lum_buf, cols, rows, px, py, ch, col, 0.35f * b);
+    }
+
+    /* 2. Five graceful bioluminescent fractal fern fronds unfurling & swaying! */
+    const double fx_norm[5] = {0.50, 0.35, 0.65, 0.22, 0.78};
+    const double f_ang[5]   = {1.57, 1.82, 1.32, 2.02, 1.12};
+    const double f_len[5]   = {1.00, 0.78, 0.80, 0.58, 0.60};
+    const double f_side[5]  = {1.0,  1.0, -1.0,  1.0, -1.0};
+    const double f_lag[5]   = {0.0,  3.2,  6.4,  9.6, 12.2};
+
+    for (int fi = 0; fi < 5; fi++) {
+        /* Hero center frond breathes smoothly between 0.78..1.0; outer fronds unfurl from fiddleheads! */
+        double G;
+        if (fi == 0) {
+            G = 0.86 + 0.14 * sin(t * 0.45);
+        } else {
+            double p = fmod(t + 6.0 + f_lag[fi], 16.0);
+            if (p < 9.5) {
+                double u = 1.0 - p / 9.5;
+                G = 1.0 - u * u;
+            } else if (p < 13.5) {
+                G = 1.0;
+            } else {
+                G = 1.0 - (p - 13.5) / 2.5;
+            }
+            G = 0.15 + 0.85 * G;
+        }
+
+        double len = h_scale * f_len[fi] * (0.28 + 0.72 * G);
+        double curl = 7.2 * pow(1.0 - G, 1.35) + 0.42;
+        double sway = sin(t * 0.95 + f_lag[fi] * 0.7) * 0.065;
+        fern_walk(cells, lum_buf, cols, rows, base_y, aspect,
+                  world_w * fx_norm[fi], 0.0, f_ang[fi] + sway, len, curl, f_side[fi], 0, G, 0.0);
+    }
+
+    /* 3. Subtle glowing mossy forest floor line anchoring the fronds. */
+    int floor_hw = (int)(cols * 0.36);
+    int cx_i = cols / 2;
+    for (int c = cx_i - floor_hw; c <= cx_i + floor_hw; c++) {
+        double a = (double)(c - cx_i) / (double)floor_hw;
+        double fade = 1.0 - a * a;
+        if (fade <= 0.05) continue;
+        double n = 0.5 + 0.5 * sin(c * 0.27 + cos(c * 0.11));
+        float lum = (float)(0.20 + 0.42 * fade * n);
+        char ch = (n > 0.65) ? ',' : ((n > 0.35) ? '_' : '.');
+        plot_max(cells, lum_buf, cols, rows, c, (int)base_y + 1, ch,
+                 lut_lookup(FERN_LUT, lum), 0.50f * lum);
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, const EarthCache *earth_cache,
                            int cols, int rows, double elapsed) {
@@ -1509,6 +1891,10 @@ static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
         generate_twin_koi(cells, lum_buf, cols, rows, elapsed);
     } else if (scene_id == SCENE_EARTH) {
         generate_earth_fast(cells, earth_cache, cols, rows, (float)elapsed);
+    } else if (scene_id == SCENE_BONSAI) {
+        generate_bonsai(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_FERN) {
+        generate_fern(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
@@ -1794,7 +2180,10 @@ static int run_benchmark(int frames, int cols, int rows) {
 
     const int total = cols * rows;
     const double dt = 1.0 / 60.0;
-    const char *names[SCENE_COUNT] = {"Jellyfish", "Blue Black Hole", "Twin Koi", "Rotating Earth"};
+    const char *names[SCENE_COUNT] = {
+        "Jellyfish", "Blue Black Hole", "Twin Koi",
+        "Rotating Earth", "Sakura Bonsai", "Biolum Fern"
+    };
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
            cols, rows, total, frames);
@@ -1885,6 +2274,8 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "blackhole") == 0) forced_scene = SCENE_BLACKHOLE;
             else if (strcmp(s, "koi") == 0) forced_scene = SCENE_KOI;
             else if (strcmp(s, "earth") == 0) forced_scene = SCENE_EARTH;
+            else if (strcmp(s, "bonsai") == 0) forced_scene = SCENE_BONSAI;
+            else if (strcmp(s, "fern") == 0) forced_scene = SCENE_FERN;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             bench_frames = atoi(argv[++i]);
