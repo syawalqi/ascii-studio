@@ -95,20 +95,43 @@ def _draw_swaying_pine(
 
     top_y = base_y - tree_h
     tiers = 5 if tree_h >= 14 else (4 if tree_h >= 9 else 3)
-    wind = math.sin(t * 1.15 + sway_phase) + 0.35 * math.sin(t * 2.3 + sway_phase * 1.7)
+
+    # Tip sway for the star (matches row 0's traveling wind wave).
+    tip_wind = math.sin(t * 1.45 + sway_phase) + 0.30 * math.sin(t * 2.7 + sway_phase * 1.6)
+    tip_sway_f = tip_wind * sway_amp * max(0.9, tree_h * 0.085)
 
     for row in range(foliage_h):
         y = top_y + row
         frac_from_top = row / max(1, foliage_h - 1)
         height_factor = 1.0 - frac_from_top  # 1.0 at tip, 0.0 at base of foliage
-        # Smooth cubic-like bend: tip sways gently, bottom stays anchored!
-        sway_x = int(round(wind * sway_amp * (height_factor ** 1.6) * max(0.8, tree_h * 0.075)))
+
+        # Traveling breeze wave ripples smoothly up the pine boughs (no rigid-block snapping).
+        local_wind = (
+            math.sin(t * 1.45 + sway_phase - frac_from_top * 2.1)
+            + 0.30 * math.sin(t * 2.7 + sway_phase * 1.6 - frac_from_top * 3.4)
+        )
+        sway_f = local_wind * sway_amp * (height_factor ** 1.45) * max(0.9, tree_h * 0.085)
+        sway_i = math.floor(sway_f)
+        sub = sway_f - sway_i  # Fractional [0..1) sub-column offset for smooth edge anti-aliasing
 
         tier_frac = (frac_from_top * tiers) % 1.0
         envelope = 0.12 + 0.88 * frac_from_top
         bough_flare = 0.66 + 0.34 * tier_frac
         half_w = max(0, int(envelope * bough_flare * tree_h * 0.54))
-        cx = base_x + sway_x
+        cx = base_x + sway_i
+
+        # Sub-column anti-aliased fringe on the leading (right) & trailing (left) edges
+        # so the tree glides smoothly between character columns instead of snapping by 1 cell.
+        if row > 0 and half_w >= 1:
+            if sub > 0.22:
+                lead_ch = "." if sub < 0.48 else ("," if sub < 0.75 else "\\")
+                lead_col = 229 if warm_side > 0 else c_snow
+                canvas.plot_z(cx + half_w + 1, y, inv_z - 0.0002, lead_ch, 0.45 + sub * 0.4, lead_col)
+            if sub < 0.78:
+                trail_strength = 1.0 - sub
+                trail_ch = "." if trail_strength < 0.48 else ("'" if trail_strength < 0.75 else "/")
+                trail_col = 229 if warm_side < 0 else c_snow
+                canvas.plot_z(cx - half_w - 1, y, inv_z - 0.0002, trail_ch, 0.45 + trail_strength * 0.4, trail_col)
 
         for dx in range(-half_w, half_w + 1):
             x = cx + dx
@@ -116,27 +139,34 @@ def _draw_swaying_pine(
             near_edge = abs(dx) >= half_w - 1
 
             if row == 0:
-                ch, col = "^", c_snow
+                ch = "/" if sub < 0.33 else ("^" if sub < 0.67 else "\\")
+                col = c_snow
             elif is_edge:
-                ch = "/" if dx < 0 else ("\\" if dx > 0 else "^")
+                if dx < 0:
+                    ch = "/" if sub < 0.55 else "("
+                elif dx > 0:
+                    ch = "\\" if sub > 0.45 else ")"
+                else:
+                    ch = "^"
                 if warm_side != 0 and ((dx > 0 and warm_side > 0) or (dx < 0 and warm_side < 0)):
                     col = 229
                 else:
                     col = c_snow
             elif tier_frac > 0.80 and (dx + row) % 2 == 0:
-                # Heavy snow resting on the overhang of each tier.
                 ch = "_" if (dx % 3 == 0) else "."
                 col = c_snow
             else:
+                # Subtle wind-shimmer in interior needles so branches visibly breathe.
+                shimmer = math.sin(t * 2.2 + row * 0.7 + dx * 0.5 - sway_f * 1.4)
                 h_pat = (row * 7 + dx * 13) & 7
                 if h_pat == 0:
-                    ch = "^"
+                    ch = "^" if shimmer > 0.0 else "~"
                 elif h_pat in (1, 2):
                     ch = "/" if dx < 0 else "\\"
                 elif h_pat == 3:
-                    ch = ":" if not decorated else "*"
+                    ch = ":" if shimmer < 0.25 else ";"
                 else:
-                    ch = "#" if depth < 6.5 else ";"
+                    ch = "#" if (depth < 6.5 and shimmer > -0.35) else ("=" if depth < 6.5 else ";")
 
                 if warm_side != 0 and near_edge and ((dx > 0 and warm_side > 0) or (dx < 0 and warm_side < 0)):
                     col = 222
@@ -145,37 +175,35 @@ def _draw_swaying_pine(
                 else:
                     col = c_bright if h_pat < 4 else c_mid
 
-            # Warm yellow twinkling Christmas fairy lights draped in diagonal garlands.
+            # Smooth 4-stage breathing warm-yellow fairy lights on the Christmas tree.
             if decorated and row >= 2 and not is_edge:
                 garland = (row + dx // 2) % 4 == 0 and (dx + row * 3) % 3 == 0
                 if garland:
-                    tw = math.sin(t * 3.0 + row * 1.5 + dx * 0.8)
-                    if tw > 0.1:
-                        ch = "*" if tw > 0.72 else "o"
-                        if (row * 5 + dx) % 11 == 0:
-                            col = 203  # Occasional soft ruby ornament
-                        elif tw > 0.62:
-                            col = 228  # Bright warm yellow
-                        else:
-                            col = 220  # Rich gold
+                    tw = 0.5 + 0.5 * math.sin(t * 2.6 + row * 1.5 + dx * 0.8)
+                    is_ruby = (row * 5 + dx) % 11 == 0
+                    if tw > 0.82:
+                        ch, col = "*", (203 if is_ruby else 228)
+                    elif tw > 0.52:
+                        ch, col = "o", (167 if is_ruby else 220)
+                    elif tw > 0.25:
+                        ch, col = "+", (131 if is_ruby else 178)
                     else:
-                        ch = "+"
-                        col = 178  # Soft warm amber
+                        ch, col = ".", 136
 
             canvas.plot_z(x, y, inv_z, ch, 0.75, col)
 
-    # Radiant golden star on top of the Christmas tree (sways with the tip!).
+    # Radiant golden star on top of the Christmas tree (glides smoothly with the tip!).
     if decorated:
-        tip_sway = int(round(wind * sway_amp * max(0.8, tree_h * 0.075)))
-        sx = base_x + tip_sway
+        sx = base_x + int(round(tip_sway_f))
         sy = top_y - 1
-        pulse = 0.5 + 0.5 * math.sin(t * 3.8)
-        canvas.plot_z(sx, sy, inv_z + 0.02, "*", 1.0, 226 if pulse > 0.4 else 220)
-        if pulse > 0.30:
-            canvas.plot_z(sx - 1, sy, inv_z + 0.015, "-", 0.8, 229)
-            canvas.plot_z(sx + 1, sy, inv_z + 0.015, "-", 0.8, 229)
-            canvas.plot_z(sx, sy - 1, inv_z + 0.015, "|", 0.8, 229)
-            if pulse > 0.70:
+        pulse = 0.5 + 0.5 * math.sin(t * 3.4)
+        canvas.plot_z(sx, sy, inv_z + 0.02, "*" if pulse > 0.2 else "+", 1.0, 228 if pulse > 0.5 else 220)
+        if pulse > 0.25:
+            ray_ch = "-" if pulse > 0.55 else "."
+            canvas.plot_z(sx - 1, sy, inv_z + 0.015, ray_ch, 0.8, 229 if pulse > 0.55 else 222)
+            canvas.plot_z(sx + 1, sy, inv_z + 0.015, ray_ch, 0.8, 229 if pulse > 0.55 else 222)
+            canvas.plot_z(sx, sy - 1, inv_z + 0.015, "|" if pulse > 0.55 else ":", 0.8, 229)
+            if pulse > 0.72:
                 canvas.plot_z(sx - 2, sy, inv_z + 0.012, ".", 0.5, 222)
                 canvas.plot_z(sx + 2, sy, inv_z + 0.012, ".", 0.5, 222)
 
