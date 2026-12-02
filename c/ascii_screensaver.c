@@ -1548,134 +1548,32 @@ static void generate_earth_fast(Cell *cells, const EarthCache *ec, int cols, int
 }
 
 /* ============================================================================
- * Scene 5: Moonlit Sakura River (Night Edition — Recursive Tree + Reflections)
+ * Scene 5: Moonlit Seascape & Flowing Pink Banner (3D Cloth Waves + Ocean)
  * ============================================================================ */
 
-static void sakura_draw_limb(Cell *cells, float *lum_buf, int cols, int rows,
+static inline RGB silver_col(float lum) {
+    if (lum < 0.0f) lum = 0.0f;
+    if (lum > 1.0f) lum = 1.0f;
+    uint8_t r = (uint8_t)(28.0f + 216.0f * lum);
+    uint8_t g = (uint8_t)(30.0f + 218.0f * lum);
+    uint8_t b = (uint8_t)(36.0f + 219.0f * lum);
+    return (RGB){r, g, b};
+}
+
+static void banner_draw_rope(Cell *cells, float *lum_buf, int cols, int rows,
                              double x0, double y0, double x1, double y1,
-                             double w0, double w1, double aspect) {
-    double dx_tot = (x1 - x0) / aspect;
-    double dy_tot = y1 - y0;
-    int steps = (int)(hypot(dx_tot, dy_tot) * 2.2) + 2;
+                             double sag, float lum) {
+    int steps = (int)(hypot(x1 - x0, (y1 - y0) * 1.65) * 1.4) + 2;
     for (int i = 0; i <= steps; i++) {
         double u = (double)i / (double)steps;
         double x = x0 + (x1 - x0) * u;
-        double y = y0 + (y1 - y0) * u;
-        double w = w0 + (w1 - w0) * u;
-        int rw = (int)llround(w * aspect);
-        int sr = (int)llround(y);
-        int sc_c = (int)llround(x);
-        if (rw <= 0) {
-            char ch = (fabs(dx_tot) > fabs(dy_tot) * 1.4) ? '-' : ((dx_tot * dy_tot > 0.0) ? '\\' : '/');
-            plot_max(cells, lum_buf, cols, rows, sc_c, sr, ch,
-                     lut_lookup(BARK_LUT, 0.58f), 0.72f);
-            continue;
-        }
-        for (int dx = -rw; dx <= rw; dx++) {
-            double a = (double)dx / (double)rw;
-            double z = sqrt(clampd(1.0 - a * a, 0.0, 1.0));
-            /* Moon is upper-right, so right edge (+a) catches cool silver moonlight rim */
-            double lit = clampd(0.22 + 0.45 * z + 0.30 * a, 0.12, 0.96);
-            int r_idx = (int)(lit * JF_RAMP_MAX);
-            if (r_idx < 1) r_idx = 1;
-            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
-            char ch = (abs(dx) == rw) ? ((dx < 0) ? '(' : ')') : JF_RAMP[r_idx];
-            plot_max(cells, lum_buf, cols, rows, sc_c + dx, sr, ch,
-                     lut_lookup(BARK_LUT, (float)lit), (float)(0.62 + 0.25 * lit));
-        }
-    }
-}
-
-static void sakura_draw_blossom_spray(Cell *cells, float *lum_buf, int cols, int rows,
-                                      double cx, double cy, double rad, double aspect,
-                                      double t, int seed) {
-    /* Delicate airy cluster of cherry blossoms (not a flat solid oval!) */
-    double rx = rad * aspect * 1.35;
-    double ry = rad * 0.72;
-    int r0 = (int)floor(cy - ry - 1.0); if (r0 < 0) r0 = 0;
-    int r1 = (int)ceil(cy + ry + 1.0);  if (r1 >= rows) r1 = rows - 1;
-    int c0 = (int)floor(cx - rx - 1.0); if (c0 < 0) c0 = 0;
-    int c1 = (int)ceil(cx + rx + 1.0);  if (c1 >= cols) c1 = cols - 1;
-
-    float inv_rx = 1.0f / (float)(rx > 1.0 ? rx : 1.0);
-    float inv_ry = 1.0f / (float)(ry > 1.0 ? ry : 1.0);
-    float fseed = (float)(seed & 63) * 0.73f;
-
-    for (int r = r0; r <= r1; r++) {
-        float ny = ((float)r - (float)cy) * inv_ry;
-        float ny2 = ny * ny;
-        if (ny2 > 1.2f) continue;
-        for (int c = c0; c <= c1; c++) {
-            float nx = ((float)c - (float)cx) * inv_rx;
-            float d2 = nx * nx + ny2;
-            if (d2 > 1.15f) continue;
-
-            float d = sqrtf(d2);
-            /* Airy organic petal-spray texture so dark sky peeks through the canopy */
-            float n = 0.50f + 0.30f * sinf((float)c * 0.32f + fseed + (float)t * 0.6f)
-                    * cosf((float)r * 0.58f - fseed * 0.7f);
-            if (d + (0.48f - n) * 0.58f > 1.0f) continue;
-
-            /* Moonlit upper-right highlight + soft plum underside shadow */
-            float moon_lit = 0.52f + 0.32f * nx - 0.34f * ny;
-            float lum = clampd(moon_lit + (n - 0.45f) * 0.55f, 0.14, 1.0);
-            char ch;
-            if (lum > 0.84f && ((c * 13 + r * 7 + seed) % 3 == 0)) ch = '*';
-            else if (lum > 0.66f) ch = '@';
-            else if (lum > 0.48f) ch = '%';
-            else if (lum > 0.32f) ch = '+';
-            else ch = ':';
-
-            plot_max(cells, lum_buf, cols, rows, c, r, ch,
-                     lut_lookup(SAKURA_LUT, lum), 0.92f + 0.12f * lum);
-        }
-    }
-}
-
-static void sakura_grow_branch(Cell *cells, float *lum_buf, int cols, int rows,
-                               double x, double y, double ang, double len, double width,
-                               int depth, int seed, double aspect, double t) {
-    /* Wind sway increases gently toward the outer fine twigs */
-    double sway = sin(t * 1.15 + (double)depth * 0.9 + (double)(seed & 15) * 0.4)
-                * (0.018 + 0.018 * (double)depth);
-    double a = ang + sway;
-    double x1 = x + cos(a) * len * aspect;
-    double y1 = y - sin(a) * len;
-
-    /* Slight organic mid-bend so every branch curves like a real weeping sakura limb */
-    double bend = (((seed * 37) % 100) / 100.0 - 0.5) * 0.22;
-    double xm = (x + x1) * 0.5 + cos(a + 1.57) * (len * bend) * aspect;
-    double ym = (y + y1) * 0.5 - sin(a + 1.57) * (len * bend);
-
-    sakura_draw_limb(cells, lum_buf, cols, rows, x, y, xm, ym, width, width * 0.80, aspect);
-    sakura_draw_limb(cells, lum_buf, cols, rows, xm, ym, x1, y1, width * 0.80, width * 0.62, aspect);
-
-    if (depth >= 3) {
-        double spray_r = (depth == 3) ? (len * 0.42) : (len * 0.68);
-        if (spray_r < 2.2) spray_r = 2.2;
-        sakura_draw_blossom_spray(cells, lum_buf, cols, rows, x1, y1, spray_r, aspect, t, seed);
-    }
-
-    if (depth >= 4 || len < 2.4) return;
-
-    /* Fork into 2-3 sweeping sub-branches leaning gracefully rightward over the river */
-    double h1 = (((seed * 53 + 17) % 100) / 100.0) - 0.5;
-    double h2 = (((seed * 89 + 31) % 100) / 100.0) - 0.5;
-    double spread = (depth == 0) ? 0.52 : (0.46 - depth * 0.04);
-
-    /* Right/outer reaching branch (longer, arching over the water) */
-    sakura_grow_branch(cells, lum_buf, cols, rows, x1, y1,
-                       a - spread * (0.72 + 0.28 * h1), len * (0.75 + 0.06 * h1),
-                       width * 0.60, depth + 1, seed * 3 + 7, aspect, t);
-    /* Upper/left crown branch */
-    sakura_grow_branch(cells, lum_buf, cols, rows, x1, y1,
-                       a + spread * (0.68 + 0.25 * h2), len * (0.68 + 0.06 * h2),
-                       width * 0.56, depth + 1, seed * 5 + 13, aspect, t);
-    /* Extra weeping twig on main boughs for lush canopy silhouette */
-    if (depth == 1 || depth == 2) {
-        sakura_grow_branch(cells, lum_buf, cols, rows, xm, ym,
-                           a - 0.28 + 0.35 * h1, len * 0.58,
-                           width * 0.48, depth + 2, seed * 7 + 29, aspect, t);
+        double y = y0 + (y1 - y0) * u + sag * 4.0 * u * (1.0 - u);
+        double dx = (x1 - x0);
+        double dy = (y1 - y0) + sag * 4.0 * (1.0 - 2.0 * u);
+        char ch = (fabs(dx) > fabs(dy) * 2.2) ? '-' : ((dx * dy > 0.0) ? '\\' : '/');
+        if (i % 3 == 0) ch = '.';
+        plot_max(cells, lum_buf, cols, rows, (int)llround(x), (int)llround(y),
+                 ch, silver_col(lum), 0.72f);
     }
 }
 
@@ -1683,28 +1581,34 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
     clear_grid(cells, lum_buf, cols * rows);
 
     const double aspect = 1.65;
-    const int horizon = (int)(rows * 0.69);
+    const int horizon = (int)(rows * 0.70);
+    const double sea_h = (double)(rows - horizon);
 
-    /* 1. Sparse twinkling deep-night stars in the upper pitch-black sky. */
-    for (int i = 0; i < 85; i++) {
+    /* 1. Crisp Pinpoint Starfield + 5 Hero '+' Stars in pitch-black sky. */
+    for (int i = 0; i < 120; i++) {
         int px = (int)((((i * 131 + 17) % 997) / 997.0) * cols);
-        int py = (int)((((i * 73 + 29) % 991) / 991.0) * (horizon - 2));
+        int py = (int)((((i * 73 + 29) % 991) / 991.0) * (horizon - 3));
         if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)horizon) continue;
-        double tw = 0.5 + 0.5 * sin(t * 1.4 + i * 1.1);
-        if (tw < 0.34) continue;
-        float b = (float)(0.35 + 0.60 * tw);
-        RGB col = (i % 4 == 0) ? (RGB){(uint8_t)(235 * b), (uint8_t)(244 * b), (uint8_t)(255 * b)}
-                               : (RGB){(uint8_t)(165 * b), (uint8_t)(195 * b), (uint8_t)(245 * b)};
-        char ch = (tw > 0.90) ? '*' : ((tw > 0.66) ? '+' : '.');
-        plot_max(cells, lum_buf, cols, rows, px, py, ch, col, 0.35f * b);
+        double tw = 0.5 + 0.5 * sin(t * 1.1 + i * 1.3);
+        if (tw < 0.28) continue;
+        float b = (float)(0.25 + 0.55 * tw);
+        plot_max(cells, lum_buf, cols, rows, px, py, '.', silver_col(b), 0.25f * b);
+    }
+    const double hero_sx[5] = {0.06, 0.09, 0.47, 0.57, 0.91};
+    const double hero_sy[5] = {0.05, 0.32, 0.09, 0.25, 0.14};
+    for (int i = 0; i < 5; i++) {
+        int px = (int)(cols * hero_sx[i]);
+        int py = (int)(rows * hero_sy[i]);
+        float tw = (float)(0.68 + 0.32 * sin(t * 1.6 + i * 2.1));
+        plot_max(cells, lum_buf, cols, rows, px, py, '+', silver_col(tw), 0.60f);
     }
 
-    /* 2. Luminous Glowing Crescent Moon (upper-right sky) + soft moonlit halo. */
+    /* 2. Crisp Crescent Moon (upper-right) with faint stipple halo. */
     const double moon_x = cols * 0.77;
     const double moon_y = rows * 0.21;
     const double moon_r = rows * 0.088;
-    const int mr_pad = (int)(moon_r * 2.1) + 2;
-    const int mc_pad = (int)(moon_r * aspect * 2.1) + 2;
+    const int mr_pad = (int)(moon_r * 1.85) + 2;
+    const int mc_pad = (int)(moon_r * aspect * 1.85) + 2;
     for (int r = (int)moon_y - mr_pad; r <= (int)moon_y + mr_pad; r++) {
         if ((unsigned)r >= (unsigned)horizon) continue;
         double dy = (r + 0.5) - moon_y;
@@ -1712,122 +1616,265 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             if ((unsigned)c >= (unsigned)cols) continue;
             double dx = ((c + 0.5) - moon_x) / aspect;
             double d = hypot(dx, dy) / moon_r;
-            if (d > 2.0) continue;
+            if (d > 1.75) continue;
 
-            /* Offset shadow disc carves a crisp crescent moon! */
-            double d_cut = hypot(dx + moon_r * 0.42, dy + moon_r * 0.16) / (moon_r * 0.88);
+            double d_cut = hypot(dx + moon_r * 0.38, dy + moon_r * 0.05) / (moon_r * 0.90);
             if (d <= 1.0 && d_cut >= 1.0) {
-                double edge = clampd((d_cut - 1.0) * 5.0, 0.35, 1.0);
-                double lum = clampd(0.75 + 0.25 * edge - 0.15 * d, 0.55, 1.0);
-                int r_idx = (int)(lum * JF_RAMP_MAX);
-                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
-                RGB col = {(uint8_t)(222 + 33 * lum), (uint8_t)(234 + 21 * lum), 255};
-                plot_max(cells, lum_buf, cols, rows, c, r, JF_RAMP[r_idx], col, 0.98f);
+                double rim = clampd((d_cut - 1.0) * 6.0, 0.4, 1.0);
+                float lum = (float)clampd(0.72 + 0.28 * rim - 0.10 * d, 0.55, 1.0);
+                char ch = (lum > 0.88f) ? 'o' : ((lum > 0.72f) ? ':' : '.');
+                plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.96f);
             } else if (d > 1.0) {
-                /* Soft radial moonlight glow halo */
-                double glow = exp(-((d - 1.0) * 2.6) * ((d - 1.0) * 2.6)) * 0.34;
-                if (glow > 0.06 && ((c + r) & 1) == 0) {
-                    RGB col = {(uint8_t)(120 * glow * 2.5), (uint8_t)(165 * glow * 2.5), (uint8_t)(235 * glow * 2.5)};
-                    plot_max(cells, lum_buf, cols, rows, c, r, (glow > 0.18) ? ':' : '.', col, (float)glow);
+                double glow = exp(-((d - 1.0) * 3.0) * ((d - 1.0) * 3.0)) * 0.24;
+                if (glow > 0.05 && ((c + r) & 1) == 0 && ((c * 3 + r * 5) % 3 == 0)) {
+                    plot_max(cells, lum_buf, cols, rows, c, r, '.', silver_col((float)(glow * 1.6)), (float)glow);
                 }
             }
         }
     }
 
-    /* 3. Dark Moonlit Reflective River (bottom 31% of screen) with shimmering ripples! */
-    const double river_h = (double)(rows - horizon);
-    for (int r = horizon; r < rows; r++) {
-        double depth = (double)(r - horizon) / (river_h > 1.0 ? river_h : 1.0); /* 0 = far bank, 1 = foreground */
-        double wave_freq = 0.09 / (0.25 + depth * 0.85);
+    /* 3. Faint Distant Horizon Cloud Banks & Silhouettes resting on the horizon. */
+    for (int c = 0; c < cols; c++) {
+        double u = (double)c / (double)cols;
+        double h_cloud = 0.0;
+        /* Left low coastal ridge + mid-right distant clouds */
+        if (u < 0.34) {
+            h_cloud = (rows * 0.09) * exp(-((u - 0.22) * (u - 0.22)) / 0.0045)
+                    + (rows * 0.06) * exp(-((u - 0.03) * (u - 0.03)) / 0.0030);
+        } else if (u > 0.54) {
+            h_cloud = (rows * 0.07) * exp(-((u - 0.67) * (u - 0.67)) / 0.0025)
+                    + (rows * 0.14) * exp(-((u - 0.96) * (u - 0.96)) / 0.0065);
+        }
+        h_cloud *= (0.72 + 0.28 * sin(u * 42.0 + cos(u * 17.0)));
+        int ch_i = (int)h_cloud;
+        for (int dy = 1; dy <= ch_i; dy++) {
+            int r = horizon - dy;
+            if (r < 0) break;
+            if (((c + r * 2) % 2) != 0) continue;
+            float lum = (float)(0.14 + 0.14 * (1.0 - (double)dy / (double)(ch_i + 1)));
+            char ch = (dy == ch_i) ? '.' : ((c % 3 == 0) ? ':' : '-');
+            plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.28f);
+        }
+    }
+
+    /* 4. Crisp Silver Horizon Line + Moonbeam Pyramid & Rolling Dark Ocean Waves! */
+    for (int c = 0; c < cols; c++) {
+        if (c < (int)(cols * 0.22)) continue;
+        float h_lum = (fabs((double)c - moon_x) < cols * 0.14) ? 0.68f : 0.34f;
+        plot_max(cells, lum_buf, cols, rows, c, horizon,
+                 (c % 2 == 0) ? '-' : '.', silver_col(h_lum), 0.42f);
+    }
+
+    /* Subtle glowing moonlit haze pyramid rising just above the horizon beneath the moon */
+    int pyr_h = (int)(rows * 0.12);
+    for (int dy = 1; dy <= pyr_h; dy++) {
+        int r = horizon - dy;
+        double f = (double)dy / (double)pyr_h;
+        double half_w = (cols * 0.055) * (1.0 - f * 0.88);
+        int c0 = (int)(moon_x - half_w);
+        int c1 = (int)(moon_x + half_w);
+        for (int c = c0; c <= c1; c++) {
+            if ((unsigned)c >= (unsigned)cols) continue;
+            double edge = 1.0 - fabs((double)c - moon_x) / (half_w > 1.0 ? half_w : 1.0);
+            float lum = (float)(0.26 + 0.56 * edge * (1.0 - 0.35 * f));
+            char ch = (lum > 0.62f) ? '=' : ((lum > 0.42f) ? '-' : '.');
+            plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.52f);
+        }
+    }
+
+    /* Rolling dark ocean wave crests + silver moonbeam + shimmering pink banner reflection! */
+    const float f_cols = (float)cols, f_inv_cols = 1.0f / f_cols;
+    const float f_moon_x = (float)moon_x, f_t = (float)t;
+    for (int r = horizon + 1; r < rows; r++) {
+        float depth = (float)(r - horizon) / (float)(sea_h > 1.0 ? sea_h : 1.0);
+        float wave_y = depth * 18.0f;
+        float crest_band = sinf(wave_y * 2.4f - f_t * 1.6f);
+        float swell_f = 28.0f - 16.0f * depth;
+        float swell_ph = sinf(wave_y * 0.8f) * 2.2f - f_t * (0.9f + depth * 0.7f);
+        float chop_ph = -f_t * 1.8f + (float)r * 1.1f;
+        float inv_mw = 1.0f / (f_cols * (0.040f + depth * 0.032f));
+        float pink_cx = f_cols * (0.37f + 0.015f * sinf(f_t * 1.4f - depth * 3.0f));
+        float inv_pw = 1.0f / (f_cols * (0.065f + depth * 0.045f));
+        float pink_fade = 1.0f - 0.25f * depth;
+
         for (int c = 0; c < cols; c++) {
-            double ripple = sin(c * wave_freq - t * (1.2 + depth * 1.4) + sin(r * 0.9) * 1.5);
-            double ripple2 = cos(c * wave_freq * 1.9 + t * 0.9 - r * 0.6);
-            double r_val = 0.5 + 0.3 * ripple + 0.2 * ripple2;
+            float u = (float)c * f_inv_cols;
+            float swell = sinf(u * swell_f + swell_ph);
+            float chop  = cosf(u * 64.0f + chop_ph);
+            float w = 0.55f * swell + 0.30f * crest_band + 0.15f * chop;
 
-            /* A. Shimmering silver moonbeam pillar reflected directly beneath the moon */
-            double dx_moon = fabs((double)c - moon_x) / (moon_r * aspect * (0.9 + depth * 2.4));
-            double moon_ref = exp(-(dx_moon * dx_moon) * 1.8) * (0.35 + 0.65 * r_val);
+            float dx_m = fabsf((float)c - f_moon_x) * inv_mw;
+            float moon_ref = (dx_m < 1.8f) ? expf(-(dx_m * dx_m) * 2.2f) : 0.0f;
 
-            /* B. Soft rose-pink sakura canopy reflection on the left/center water */
-            double dx_tree = ((double)c - cols * 0.36) / (cols * (0.24 + depth * 0.10));
-            double tree_ref = exp(-(dx_tree * dx_tree) * 1.6) * (0.25 + 0.55 * r_val) * (1.0 - 0.35 * depth);
+            float dx_p = fabsf((float)c - pink_cx) * inv_pw;
+            float pink_ref = (dx_p < 1.8f) ? expf(-(dx_p * dx_p) * 1.8f) * pink_fade : 0.0f;
 
-            if (moon_ref > 0.24 && r_val > 0.42) {
-                float lum = (float)clampd(moon_ref * (0.65 + 0.35 * r_val), 0.20, 0.95);
-                char ch = (lum > 0.72f) ? '=' : ((lum > 0.45f) ? '~' : '-');
-                RGB col = {(uint8_t)(120 + 130 * lum), (uint8_t)(162 + 90 * lum), (uint8_t)(210 + 45 * lum)};
-                plot_max(cells, lum_buf, cols, rows, c, r, ch, col, 0.55f * lum);
-            } else if (tree_ref > 0.22 && r_val > 0.48) {
-                float lum = (float)clampd(tree_ref * 0.85, 0.16, 0.78);
-                char ch = (lum > 0.52f) ? '~' : ((c % 2 == 0) ? '-' : '.');
+            if (moon_ref > 0.22f && (w > 0.08f || ((r & 1) == 0 && w > -0.20f))) {
+                float ww = w + 0.35f; if (ww < 0.0f) ww = 0.0f; if (ww > 1.0f) ww = 1.0f;
+                float lum = moon_ref * (0.55f + 0.45f * ww);
+                if (lum < 0.22f) lum = 0.22f; if (lum > 0.98f) lum = 0.98f;
+                char ch = (lum > 0.78f) ? '=' : ((lum > 0.50f) ? '-' : '.');
+                plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.62f * lum);
+            } else if (pink_ref > 0.24f && w > 0.16f) {
+                float lum = pink_ref * (0.50f + 0.50f * w);
+                if (lum < 0.18f) lum = 0.18f; if (lum > 0.88f) lum = 0.88f;
+                char ch = (lum > 0.58f) ? '=' : ((lum > 0.36f) ? '-' : '.');
                 plot_max(cells, lum_buf, cols, rows, c, r, ch,
-                         lut_lookup(SAKURA_LUT, lum), 0.45f * lum);
-            } else if (r_val > 0.78 && ((c + r * 3) % 3 == 0)) {
-                /* Subtle deep-indigo water current glints */
-                float lum = (float)((r_val - 0.75) * 2.2 * (0.4 + 0.6 * depth));
-                RGB col = lut_lookup(KOI_RIPPLE_LUT, lum * 0.75f);
-                plot_max(cells, lum_buf, cols, rows, c, r, (depth > 0.55) ? '-' : '.', col, 0.25f * lum);
+                         lut_lookup(SAKURA_LUT, lum), 0.56f * lum);
+            } else if (w > 0.52f) {
+                float lum = (w - 0.50f) * 1.55f * (0.35f + 0.65f * depth);
+                if (lum < 0.12f) lum = 0.12f; if (lum > 0.62f) lum = 0.62f;
+                char ch = (lum > 0.42f) ? '~' : ((lum > 0.25f) ? '-' : '.');
+                plot_max(cells, lum_buf, cols, rows, c, r, ch, silver_col(lum), 0.36f * lum);
             }
         }
     }
 
-    /* Subtle dark silhouette riverbank on the left supporting the sakura trunk */
-    int bank_w = (int)(cols * 0.24);
-    for (int c = 0; c < bank_w; c++) {
-        double u = (double)c / (double)bank_w;
-        int top_r = horizon - (int)((1.0 - u) * (1.0 - u) * (rows * 0.08));
-        for (int r = top_r; r <= horizon + 2; r++) {
+    /* 5. Rocky Left Shore & Foreground Silhouetted Sea Rocks. */
+    int shore_w = (int)(cols * 0.28);
+    for (int c = 0; c < shore_w; c++) {
+        double u = (double)c / (double)shore_w;
+        int top_r = horizon - (int)((1.0 - u) * (1.0 - u) * (rows * 0.085))
+                  + (int)(sin(u * 18.0) * 1.2);
+        int bot_r = horizon + (int)((1.0 - u) * (rows * 0.075));
+        for (int r = top_r; r <= bot_r; r++) {
             if ((unsigned)r >= (unsigned)rows) continue;
-            float lit = (float)(0.16 + 0.22 * (1.0 - u));
-            char ch = (r == top_r) ? '_' : ':';
-            plot_max(cells, lum_buf, cols, rows, c, r, ch,
-                     lut_lookup(BARK_LUT, lit), 0.58f);
+            if (r == top_r) {
+                float lit = (float)(0.42 + 0.35 * (1.0 - u));
+                RGB rim = lerp_rgb_f(silver_col(lit), lut_lookup(SAKURA_LUT, 0.62f), 0.28f);
+                plot_max(cells, lum_buf, cols, rows, c, r, (c % 2 == 0) ? '_' : '~', rim, 0.82f);
+            } else if (((c + r * 3) % 3) == 0) {
+                float lit = (float)(0.14 + 0.16 * (1.0 - (double)(r - top_r) / (double)(bot_r - top_r + 1)));
+                plot_max(cells, lum_buf, cols, rows, c, r, ':', silver_col(lit), 0.68f);
+            }
         }
     }
 
-    /* 4. Sweeping Recursive Night Sakura Tree arching gracefully over the river! */
-    double base_x = cols * 0.13;
-    double base_y = (double)horizon - rows * 0.03;
-    double main_len = rows * 0.27;
-    double main_w = rows * 0.030;
-    sakura_grow_branch(cells, lum_buf, cols, rows,
-                       base_x, base_y, 0.88, main_len, main_w, 0, 11, aspect, t);
-    /* Secondary lower overarching bough skimming closer to the water */
-    sakura_grow_branch(cells, lum_buf, cols, rows,
-                       base_x + main_len * 0.48 * cos(0.88) * aspect,
-                       base_y - main_len * 0.48 * sin(0.88),
-                       0.32, main_len * 0.78, main_w * 0.55, 1, 29, aspect, t);
+    /* 6. Tilted Wooden Mast + Rope Lashings + Catenary Guy-Wires! */
+    const double mast_bx = cols * 0.142;
+    const double mast_by = (double)horizon + rows * 0.015;
+    const double mast_tx = cols * 0.196;
+    const double mast_ty = rows * 0.095;
 
-    /* 5. Floating Sakura Petals drifting gently downstream on the dark river! */
-    for (int i = 0; i < 42; i++) {
-        double depth = (((i * 67 + 13) % 100) / 100.0);
-        double speed = 0.025 + depth * 0.055;
-        double x_norm = fmod((((i * 137 + 19) % 100) / 100.0) + t * speed, 1.0);
-        int sr = horizon + 1 + (int)(depth * (river_h - 2.0));
-        int sc = (int)(x_norm * cols);
-        double shimmer = 0.55 + 0.45 * sin(t * 2.6 + i * 1.4);
-        float lum = (float)(0.45 + 0.50 * shimmer * (0.45 + 0.55 * depth));
-        char ch = (depth > 0.65 && shimmer > 0.7) ? '*' : ((depth > 0.35) ? '+' : '.');
-        plot_max(cells, lum_buf, cols, rows, sc, sr, ch,
-                 lut_lookup(SAKURA_LUT, lum), 0.80f * lum);
+    /* Two taut guy-wires anchoring the mast to the left shore + right brace */
+    banner_draw_rope(cells, lum_buf, cols, rows,
+                     mast_bx + (mast_tx - mast_bx) * 0.56, mast_by + (mast_ty - mast_by) * 0.56,
+                     cols * 0.062, (double)horizon - rows * 0.045, rows * 0.025, 0.52f);
+    banner_draw_rope(cells, lum_buf, cols, rows,
+                     mast_bx + (mast_tx - mast_bx) * 0.36, mast_by + (mast_ty - mast_by) * 0.36,
+                     cols * 0.095, (double)horizon - rows * 0.020, rows * 0.018, 0.44f);
+    banner_draw_rope(cells, lum_buf, cols, rows,
+                     mast_bx + (mast_tx - mast_bx) * 0.24, mast_by + (mast_ty - mast_by) * 0.24,
+                     cols * 0.180, (double)horizon + rows * 0.010, rows * 0.010, 0.40f);
+
+    /* Tapered tilted wooden mast with 3 rope-lashing bands & top finial */
+    int mast_steps = (int)(mast_by - mast_ty) * 2 + 4;
+    for (int i = 0; i <= mast_steps; i++) {
+        double f = (double)i / (double)mast_steps; /* 0 = base, 1 = top */
+        double mx = mast_bx + (mast_tx - mast_bx) * f;
+        double my = mast_by + (mast_ty - mast_by) * f;
+        int sr = (int)llround(my);
+        int sc = (int)llround(mx);
+        int hw = (int)llround((1.0 - 0.48 * f) * (cols * 0.0055));
+        if (hw < 1) hw = 1;
+
+        bool is_lash = (fabs(f - 0.24) < 0.020) || (fabs(f - 0.56) < 0.020) || (fabs(f - 0.95) < 0.022);
+        for (int dx = -hw - (is_lash ? 1 : 0); dx <= hw + (is_lash ? 1 : 0); dx++) {
+            double a = (double)dx / (double)(hw + 1);
+            float lit = (float)clampd(0.32 + 0.42 * (1.0 - fabs(a)) + 0.25 * a, 0.18, 0.94);
+            char ch = is_lash ? '=' : ((abs(dx) == hw) ? '|' : ((i % 4 == 0) ? ':' : 'i'));
+            RGB col = lerp_rgb_f(silver_col(lit), (RGB){215, 168, 165}, 0.22f);
+            plot_max(cells, lum_buf, cols, rows, sc + dx, sr, ch, col, 0.92f);
+        }
+    }
+    /* Finial orb at top of mast */
+    plot_max(cells, lum_buf, cols, rows, (int)llround(mast_tx), (int)llround(mast_ty) - 1, 'o', silver_col(0.88f), 0.96f);
+
+    /* 7. HERO: 3D Fluttering Tattered Pink Silk Banner (Traveling Diagonal Cloth Waves!). */
+    const float flag_len_x = (float)cols * 0.34f;
+    const float flag_top_f = 0.95f;
+    const float flag_bot_f = 0.54f;
+    const int u_steps = (int)(flag_len_x * 1.15f);
+    const int v_steps = (int)((float)(mast_by - mast_ty) * (flag_top_f - flag_bot_f) * 1.45f);
+    const float inv_us = 1.0f / (float)(u_steps > 1 ? u_steps : 1);
+    const float inv_vs = 1.0f / (float)(v_steps > 1 ? v_steps : 1);
+    const float f_rows = (float)rows;
+    const float f_mbx = (float)mast_bx, f_mby = (float)mast_by;
+    const float f_mdx = (float)(mast_tx - mast_bx), f_mdy = (float)(mast_ty - mast_by);
+
+    /* Precompute tattered max_u per v-row (avoids recomputing inside u loop!) */
+    float max_u_row[256];
+    int vs_clamped = v_steps < 255 ? v_steps : 255;
+    for (int vi = 0; vi <= vs_clamped; vi++) {
+        float v = (float)vi * inv_vs;
+        float mu;
+        if (v < 0.30f) {
+            float s = v / 0.30f;
+            mu = 0.58f + 0.14f * sinf(s * (float)M_PI);
+        } else if (v < 0.37f) {
+            float s = (v - 0.30f) / 0.07f;
+            mu = 0.56f - 0.14f * sinf(s * (float)M_PI);
+        } else if (v < 0.66f) {
+            float s = (v - 0.37f) / 0.29f;
+            mu = 0.72f + 0.30f * powf(sinf(s * (float)M_PI), 0.75f);
+        } else if (v < 0.73f) {
+            float s = (v - 0.66f) / 0.07f;
+            mu = 0.68f - 0.16f * sinf(s * (float)M_PI);
+        } else {
+            float s = (v - 0.73f) / 0.27f;
+            mu = 0.70f + 0.28f * sinf(s * (float)M_PI * 0.92f);
+        }
+        mu += 0.03f * sinf(v * 34.0f) * sinf(v * 13.0f + 0.8f);
+        max_u_row[vi] = mu;
     }
 
-    /* 6. Sixty-five Wind-Blown Falling Sakura Petals drifting from the canopy to the water! */
-    for (int i = 0; i < 65; i++) {
-        double per = 5.0 + (i % 8) * 1.1;
-        double ph = ((i * 59) % 100) / 100.0;
-        double a = fmod(t / per + ph, 1.0);
-        double x0 = cols * (0.12 + (((i * 149) % 100) / 100.0) * 0.62);
-        double y0 = rows * (0.08 + (((i * 83) % 100) / 100.0) * 0.34);
-        double px = fmod(x0 + a * (cols * 0.32) + sin(t * 1.7 + i * 1.3) * (cols * 0.025), (double)cols);
-        double py = y0 + a * ((double)horizon - y0 + rows * 0.10);
-        if (py >= rows - 1) continue;
-        double alpha = sin(a * M_PI);
-        if (alpha < 0.10) continue;
-        float lum = (float)(0.52 + 0.46 * alpha);
-        char ch = (sin(t * 4.8 + i * 1.9) > 0.15) ? '*' : ((i % 2 == 0) ? '~' : '.');
-        plot_max(cells, lum_buf, cols, rows, (int)llround(px), (int)llround(py), ch,
-                 lut_lookup(SAKURA_LUT, lum), 0.96f);
+    for (int ui = 0; ui <= u_steps; ui++) {
+        float u = (float)ui * inv_us;
+        float env_u = 0.08f + 0.92f * powf(u, 0.85f);
+        float droop_u = (f_rows * 0.18f) * powf(u, 1.38f);
+        float gather = 0.78f + 0.22f * (u * 4.0f > 1.0f ? 1.0f : u * 4.0f);
+        float ph1_u = u * 6.4f - f_t * 2.9f;
+        float ph2_u = u * 11.2f - f_t * 4.6f;
+
+        for (int vi = 0; vi <= vs_clamped; vi++) {
+            float max_u = max_u_row[vi];
+            if (u > max_u) continue;
+            float v = (float)vi * inv_vs;
+
+            float mf = flag_top_f - v * (flag_top_f - flag_bot_f);
+            float ax = f_mbx + f_mdx * mf;
+            float ay = f_mby + f_mdy * mf;
+
+            float ph1 = ph1_u - v * 3.8f;
+            float ph2 = ph2_u + v * 2.6f;
+            float cph1 = cosf(ph1);
+            float y_wave = sinf(ph1) * (f_rows * 0.052f) * env_u
+                         + sinf(ph2) * (f_rows * 0.016f) * env_u;
+            float droop = droop_u * (0.65f + 0.55f * v);
+            float x_foreshort = flag_len_x * u * (1.0f - 0.055f * (1.0f - cph1) * env_u);
+
+            int sc = (int)(ax + x_foreshort + 0.5f);
+            int sr = (int)(ay + droop + y_wave + 0.5f);
+
+            float fold_lit = 0.50f + 0.44f * cph1 + 0.18f * cosf(ph2);
+            float hem_boost = (v < 0.04f || v > 0.96f || (max_u - u) < 0.035f) ? 0.22f : 0.0f;
+            float lum = (fold_lit * gather) + hem_boost;
+            if (lum < 0.06f) lum = 0.06f;
+            if (lum > 1.0f) lum = 1.0f;
+
+            char ch;
+            if (lum > 0.84f) ch = 'o';
+            else if (lum > 0.68f) ch = '=';
+            else if (lum > 0.52f) ch = '-';
+            else if (lum > 0.36f) ch = ':';
+            else ch = '.';
+
+            RGB col = lut_lookup(SAKURA_LUT, lum);
+            if (lum > 0.86f) {
+                col = lerp_rgb_f(col, (RGB){255, 236, 245}, (lum - 0.86f) * 5.0f);
+            }
+            plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.90f + 0.15f * lum);
+        }
     }
 }
 
@@ -2282,7 +2329,7 @@ static int run_benchmark(int frames, int cols, int rows) {
     const double dt = 1.0 / 60.0;
     const char *names[SCENE_COUNT] = {
         "Jellyfish", "Blue Black Hole", "Twin Koi",
-        "Rotating Earth", "Sakura River", "Biolum Fern"
+        "Rotating Earth", "Moonlit Banner", "Biolum Fern"
     };
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
@@ -2374,7 +2421,7 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "blackhole") == 0) forced_scene = SCENE_BLACKHOLE;
             else if (strcmp(s, "koi") == 0) forced_scene = SCENE_KOI;
             else if (strcmp(s, "earth") == 0) forced_scene = SCENE_EARTH;
-            else if (strcmp(s, "bonsai") == 0 || strcmp(s, "sakura") == 0) forced_scene = SCENE_BONSAI;
+            else if (strcmp(s, "bonsai") == 0 || strcmp(s, "sakura") == 0 || strcmp(s, "banner") == 0) forced_scene = SCENE_BONSAI;
             else if (strcmp(s, "fern") == 0) forced_scene = SCENE_FERN;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
