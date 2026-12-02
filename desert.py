@@ -134,21 +134,37 @@ def _draw_mirage_city(
     cx: int,
     base_r: int,
 ) -> None:
-    """Draw faint distant Arabian domes & slender minarets in the golden horizon haze."""
+    """Draw a grand Arabian sandstone palace with towering minarets, domes, and arched colonnades."""
     art = [
-        "          ^                  ^          ",
-        "          |       .::.       |          ",
-        "         /^\\    .'::::'.    /^\\         ",
-        "   ^     | |   /::::::::\\   | |     ^   ",
-        "   |    _|_|___|::::::::|___|_|_    |   ",
-        "  /^\\  |  .::. |::::::::| .::.  |  /^\\  ",
-        "  | |__| /::::\\|::::::::|/::::\\ |__| |  ",
-        "__|_|__|_|::::||::::::::||::::|_|__|_|__",
+        "                                    ^                                     ",
+        "                                    |                                     ",
+        "                 ^                .-^-.                ^                  ",
+        "                 |              .':::::'.              |                  ",
+        "                /^\\           .':::::::::'.           /^\\                 ",
+        "               /::: \\        /:::::::::::::\\        / :::\\                ",
+        "              [=====]       |:::::::::::::::|       [=====]               ",
+        "      ^        |:::|    ^    \\:::::::::::::/    ^    |:::|        ^       ",
+        "      |        |:::|    |   ._':::::::::::'_.   |    |:::|        |       ",
+        "     /^\\       |:::|   /^\\ /:::::::.:::.:::::\\ /^\\   |:::|       /^\\      ",
+        "    [===]    .-|:::|-.|:::|::::::.':::::'.::::|:::|.-|:::|-.    [===]     ",
+        "     |:|   .'::|:::|::|:::|:::::/:::::::::\\:::|:::|::|:::|::'.   |:|      ",
+        "     |:|  /::::|:::|::|:::|::::|:::::::::::|::|:::|::|:::|::::\\  |:|      ",
+        "     |:|_|:::::|:::|::|:::|::::|:::.___:::|:::|:::|::|:::|:::::|_|:|      ",
+        "    _|:::|:::::|:::|::|:::|::::|::/     \\::|::|:::|::|:::|:::::|:::|_     ",
+        "   |:::::|::___|:|:|::|___|:___|:|  ___  |:|__|___|:|:|__|___::|:::::|    ",
+        "   |::/\\:|:/   \\:|:|:/   \\:/   \\:| /   \\ |:/   \\:/   \\:|:| / \\:|:/\\::|    ",
+        "   |::||:| |   | |:| |   | |   | | |   | | |   | |   | |:| | |:| ||::|    ",
+        "___|::||:|_|___|_|_|_|___|_|___|_|_|___|_|_|___|_|___|_|_|_|_|:|_||::|___ ",
     ]
     h = len(art)
-    w = len(art[0])
+    w = max(len(line) for line in art)
     x0 = cx - w // 2
     y0 = base_r - h
+    sunlit_stone: RGB = (196, 134, 90)
+    mid_stone: RGB = (164, 102, 68)
+    shadow_stone: RGB = (128, 74, 48)
+    dome_gold: RGB = (212, 148, 86)
+
     for r_i, line in enumerate(art):
         r = y0 + r_i
         if not (0 <= r < rows):
@@ -159,9 +175,17 @@ def _draw_mirage_city(
             c = x0 + c_i
             if 0 <= c < cols:
                 idx = r * cols + c
+                # Right-facing edges catch golden sunlight; left-facing edges hold warm sandstone shadow.
+                side_u = c_i / max(1, w - 1)
+                if r_i <= 8 and ch in (":", ".", "'", "^", "|"):
+                    col = _lerp_rgb(mid_stone, dome_gold, 0.35 + 0.55 * side_u)
+                elif ch in ("[", "]", "=", "_", "|", "/", "\\"):
+                    col = _lerp_rgb(shadow_stone, sunlit_stone, side_u)
+                else:
+                    col = _lerp_rgb(shadow_stone, mid_stone, 0.25 + 0.75 * side_u)
                 grid_ch[idx] = ch
-                grid_col[idx] = INK_MIRAGE
-                grid_lum[idx] = 0.25
+                grid_col[idx] = col
+                grid_lum[idx] = 0.28
 
 
 def _draw_camel(
