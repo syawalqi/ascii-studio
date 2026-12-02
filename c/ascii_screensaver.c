@@ -50,7 +50,8 @@ typedef struct {
 enum SceneId {
     SCENE_JELLYFISH = 0,
     SCENE_BLACKHOLE = 1,
-    SCENE_COUNT = 2
+    SCENE_KOI = 2,
+    SCENE_COUNT = 3
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -87,6 +88,34 @@ static const RGB BLUE_QUASAR_STOPS[7] = {
     {74, 206, 252},
     {156, 238, 255},
     {238, 252, 255},
+};
+
+/* Twin Koi palettes: Sun Koi (ember-gold-ivory + ruby markings) & Moon Koi (cyan-frost + violet) */
+static const RGB KOI_GOLD_STOPS[6] = {
+    {62, 18, 8},
+    {138, 46, 14},
+    {214, 98, 22},
+    {248, 162, 42},
+    {255, 214, 118},
+    {255, 246, 214},
+};
+
+static const RGB KOI_RUBY_STOPS[6] = {
+    {58, 10, 18},
+    {124, 20, 32},
+    {196, 36, 48},
+    {242, 68, 62},
+    {255, 134, 96},
+    {255, 220, 198},
+};
+
+static const RGB KOI_RIPPLE_STOPS[6] = {
+    {10, 24, 48},
+    {16, 48, 88},
+    {26, 86, 138},
+    {48, 144, 196},
+    {102, 204, 238},
+    {196, 242, 255},
 };
 
 static volatile sig_atomic_t g_stop = 0;
@@ -704,10 +733,292 @@ static void generate_blackhole_fast(Cell *cells, const BhCache *cache,
     }
 }
 
+/* ============================================================================
+ * Scene 3: Glowing Twin Koi (Yin-Yang Orbit)
+ * ============================================================================ */
+
+static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
+                            double cx, double cy, double aspect, double orbit_r,
+                            double head_ang, double t, bool is_gold) {
+    const RGB *main_stops = is_gold ? KOI_GOLD_STOPS : CYAN_STOPS;
+    const RGB *accent_stops = is_gold ? KOI_RUBY_STOPS : VIOLET_STOPS;
+
+    /* Angular span of the fish along the Yin-Yang orbit circle (~1.52 rad ≈ 87 deg). */
+    const double arc_span = 1.52;
+    const double swim_phase = t * 4.2 + (is_gold ? 0.0 : M_PI);
+    const double body_scale = orbit_r;
+
+    /* Pre-sample smooth spine points & tangents for body + fins + whiskers. */
+    enum { SPINE_N = 150 };
+    double sp_x[SPINE_N], sp_y[SPINE_N];
+    double sp_nx[SPINE_N], sp_ny[SPINE_N]; /* Outward unit normal to spine */
+    double sp_tx[SPINE_N], sp_ty[SPINE_N]; /* Forward unit tangent */
+
+    for (int i = 0; i < SPINE_N; i++) {
+        double s = (double)i / (double)(SPINE_N - 1); /* 0 = nose, 1 = tail tip */
+        double ang = head_ang - s * arc_span;
+        /* Traveling sinusoidal swimming wave: steady head, graceful tail whip! */
+        double wave = sin(s * 6.0 - swim_phase) * (0.015 + 0.145 * s * s);
+        double rad = orbit_r * (1.0 + wave);
+        sp_x[i] = rad * cos(ang);
+        sp_y[i] = rad * sin(ang);
+    }
+
+    for (int i = 0; i < SPINE_N; i++) {
+        int i0 = (i > 0) ? (i - 1) : 0;
+        int i1 = (i < SPINE_N - 1) ? (i + 1) : (SPINE_N - 1);
+        /* Forward tangent points from tail toward head (i1 -> i0). */
+        double tx = sp_x[i0] - sp_x[i1];
+        double ty = sp_y[i0] - sp_y[i1];
+        double len = hypot(tx, ty);
+        if (len < 1e-6) len = 1.0;
+        sp_tx[i] = tx / len;
+        sp_ty[i] = ty / len;
+        /* Normal perpendicular to spine */
+        sp_nx[i] = -sp_ty[i];
+        sp_ny[i] = sp_tx[i];
+    }
+
+    /* A. Luminous wake droplets trailing gracefully behind the tail tip. */
+    for (int w = 1; w <= 38; w++) {
+        double wf = (double)w / 38.0;
+        double ang = head_ang - arc_span - wf * 0.95;
+        double curl = sin(wf * 9.0 - swim_phase) * (0.08 + 0.10 * wf);
+        double rad = orbit_r * (1.0 + curl);
+        double wx = rad * cos(ang);
+        double wy = rad * sin(ang);
+        int sc = (int)llround(cx + wx * aspect);
+        int sr = (int)llround(cy + wy);
+        double lum = (1.0 - wf) * (0.42 + 0.20 * sin(wf * 14.0 - t * 5.0));
+        if (lum < 0.08) continue;
+        char ch = (w % 7 == 0) ? '*' : ((wf < 0.45) ? '~' : ((w % 2 == 0) ? ':' : '.'));
+        RGB col = lerp_rgb(sample_stops(KOI_RIPPLE_STOPS, 6, lum),
+                           sample_stops(main_stops, 6, lum), 0.45 * (1.0 - wf));
+        plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.72));
+    }
+
+    /* B. Flowing translucent pectoral silk fins (sweeping out from shoulders). */
+    const int fin_anchor = (int)(0.24 * (SPINE_N - 1));
+    const double fin_len = body_scale * 0.42;
+    const int fin_rays = 24;
+    const int fin_steps = 36;
+    for (int side = -1; side <= 1; side += 2) {
+        double ax = sp_x[fin_anchor];
+        double ay = sp_y[fin_anchor];
+        double nx = sp_nx[fin_anchor] * (double)side;
+        double ny = sp_ny[fin_anchor] * (double)side;
+        double bx = -sp_tx[fin_anchor];
+        double by = -sp_ty[fin_anchor];
+
+        for (int r_i = 0; r_i < fin_rays; r_i++) {
+            double rf = (double)r_i / (double)(fin_rays - 1); /* 0 = leading edge, 1 = trailing */
+            /* Fan angle sweeps gracefully outward and backward */
+            double sweep = 0.25 + rf * 1.15;
+            double flutter = 0.14 * sin(t * 3.8 - rf * 3.2 + (is_gold ? 0.0 : M_PI));
+            double ray_len = fin_len * (0.55 + 0.45 * sin(rf * M_PI * 0.85));
+            double dir_x = nx * cos(sweep) + bx * sin(sweep);
+            double dir_y = ny * cos(sweep) + by * sin(sweep);
+
+            for (int k = 2; k < fin_steps; k++) {
+                double kf = (double)k / (double)(fin_steps - 1);
+                double curve = flutter * kf * kf * body_scale;
+                double px = ax + dir_x * (kf * ray_len) + bx * (kf * kf * fin_len * 0.22) + nx * curve;
+                double py = ay + dir_y * (kf * ray_len) + by * (kf * kf * fin_len * 0.22) + ny * curve;
+                int sc = (int)llround(cx + px * aspect);
+                int sr = (int)llround(cy + py);
+
+                double edge_glow = (r_i == 0 || r_i == fin_rays - 1 || k > fin_steps - 4) ? 1.25 : 0.85;
+                double lum = (0.58 * (1.0 - kf * 0.68)) * edge_glow;
+                if (lum > 0.82) lum = 0.82;
+                if (lum < 0.09) continue;
+
+                int ch_i = (int)(lum * JF_RAMP_MAX);
+                if (ch_i < 1) ch_i = 1;
+                if (ch_i > JF_RAMP_MAX) ch_i = JF_RAMP_MAX;
+                char ch = (kf > 0.72) ? ((k % 2 == 0) ? ':' : '.') : JF_RAMP[ch_i];
+                RGB col = lerp_rgb(sample_stops(main_stops, 6, lum),
+                                   sample_stops(accent_stops, 6, lum), 0.22 + 0.45 * kf);
+                plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.78));
+            }
+        }
+    }
+
+    /* C. Delicate flowing whiskers (barbels) curving off the nose. */
+    const int barb_idx = 4;
+    for (int side = -1; side <= 1; side += 2) {
+        double ax = sp_x[barb_idx] + sp_nx[barb_idx] * (side * body_scale * 0.045);
+        double ay = sp_y[barb_idx] + sp_ny[barb_idx] * (side * body_scale * 0.045);
+        for (int k = 1; k <= 14; k++) {
+            double kf = (double)k / 14.0;
+            double curl = sin(kf * 3.0 - t * 4.0) * 0.025 * body_scale;
+            double px = ax + (sp_nx[barb_idx] * side * 0.75 + sp_tx[barb_idx] * 0.45) * (kf * body_scale * 0.14)
+                        - sp_tx[barb_idx] * (kf * kf * body_scale * 0.08) + sp_nx[barb_idx] * curl;
+            double py = ay + (sp_ny[barb_idx] * side * 0.75 + sp_ty[barb_idx] * 0.45) * (kf * body_scale * 0.14)
+                        - sp_ty[barb_idx] * (kf * kf * body_scale * 0.08) + sp_ny[barb_idx] * curl;
+            int sc = (int)llround(cx + px * aspect);
+            int sr = (int)llround(cy + py);
+            double lum = 0.65 * (1.0 - kf * 0.65);
+            RGB col = sample_stops(main_stops, 6, lum + 0.15);
+            plot_max(cells, lum_buf, cols, rows, sc, sr, (kf < 0.5) ? '~' : '.', col, (float)lum);
+        }
+    }
+
+    /* D. Sculpted 3D Fusiform Koi Body + Forked Silk Caudal Tail Fin. */
+    for (int i = 0; i < SPINE_N; i++) {
+        double s = (double)i / (double)(SPINE_N - 1);
+        double half_w;
+        bool is_tail = (s > 0.76);
+
+        if (s < 0.24) {
+            /* Rounded graceful koi snout & broad shoulders */
+            double u = s / 0.24;
+            half_w = body_scale * 0.145 * pow(sin(u * M_PI * 0.5), 0.62);
+        } else if (!is_tail) {
+            /* Sleek tapering torso down to slender peduncle */
+            double u = (s - 0.24) / (0.76 - 0.24);
+            half_w = body_scale * (0.145 * (1.0 - u) * (1.0 - 0.35 * u) + 0.026 * u);
+        } else {
+            /* Flowing forked silk caudal tail fin! */
+            double u = (s - 0.76) / (1.0 - 0.76);
+            half_w = body_scale * (0.026 + 0.215 * pow(u, 0.78));
+        }
+
+        int span = (int)llround(half_w * aspect * 1.15);
+        if (span < 1) span = 1;
+
+        for (int wi = -span; wi <= span; wi++) {
+            double u_w = (double)wi / (double)span; /* -1 .. +1 across width */
+            double abs_u = fabs(u_w);
+
+            if (is_tail) {
+                double tu = (s - 0.76) / (1.0 - 0.76);
+                /* V-shaped fork notch in the center of the tail fin */
+                double notch = 0.52 * pow(tu, 1.35);
+                if (abs_u < notch) continue;
+                /* Soft silk rays along the tail */
+                double ray = 0.75 + 0.25 * cos(abs_u * 18.0 + sin(tu * 5.0 - swim_phase));
+                double edge = 0.70 + 0.30 * abs_u;
+                double lum = (0.76 * (1.0 - tu * 0.58)) * ray * edge;
+                if (lum < 0.10) continue;
+
+                double off = u_w * half_w;
+                int sc = (int)llround(cx + (sp_x[i] + sp_nx[i] * off) * aspect);
+                int sr = (int)llround(cy + (sp_y[i] + sp_ny[i] * off));
+
+                int r_idx = (int)(lum * JF_RAMP_MAX);
+                if (r_idx < 1) r_idx = 1;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                char ch = (tu > 0.72) ? ((wi & 1) ? ':' : '.') : JF_RAMP[r_idx];
+                RGB col = lerp_rgb(sample_stops(main_stops, 6, lum),
+                                   sample_stops(accent_stops, 6, lum), 0.18 + 0.55 * tu);
+                plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.88));
+                continue;
+            }
+
+            /* 3D rounded cylindrical body shading + glowing rim */
+            double z = sqrt(clampd(1.0 - u_w * u_w, 0.0, 1.0));
+            double rim = pow(1.0 - z, 1.8) * 0.45;
+            double dorsal = pow(z, 0.75) * 0.82;
+
+            /* Subtle Kohaku calico markings along the back */
+            double spot_wave = sin(s * 14.5 + (is_gold ? 0.6 : 2.1)) * cos(u_w * 3.2 + s * 4.0);
+            double spot_mix = clampd((spot_wave - 0.15) * 1.8, 0.0, 1.0);
+
+            /* Fine iridescent scale shimmer */
+            double scale = 0.90 + 0.10 * sin(s * 68.0 + u_w * 9.0);
+            double lum = clampd((dorsal + rim) * scale, 0.12, 1.0);
+
+            /* Glowing translucent dorsal ribbon fin waving gently down the spine */
+            double dorsal_c = 0.14 * sin(s * 10.0 - swim_phase);
+            if (s > 0.22 && s < 0.72 && fabs(u_w - dorsal_c) < 0.16) {
+                lum = clampd(lum + 0.20, 0.0, 1.0);
+            }
+
+            double off = u_w * half_w;
+            int sc = (int)llround(cx + (sp_x[i] + sp_nx[i] * off) * aspect);
+            int sr = (int)llround(cy + (sp_y[i] + sp_ny[i] * off));
+
+            /* Expressive jewel eyes near the front sides of the head */
+            if (s > 0.065 && s < 0.115 && abs_u > 0.58 && abs_u < 0.86) {
+                RGB eye_col = is_gold ? (RGB){255, 250, 235} : (RGB){235, 252, 255};
+                plot_max(cells, lum_buf, cols, rows, sc, sr, '@', eye_col, 1.05f);
+                continue;
+            }
+
+            int jitter = (sc * 13 + sr * 29) & 1;
+            int r_idx = (int)(lum * JF_RAMP_MAX) - jitter;
+            if (r_idx < 1) r_idx = 1;
+            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+            char ch = JF_RAMP[r_idx];
+
+            RGB c_main = sample_stops(main_stops, 6, lum);
+            RGB c_acc = sample_stops(accent_stops, 6, lum);
+            RGB col = lerp_rgb(c_main, c_acc, spot_mix * 0.78);
+            plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)lum);
+        }
+    }
+}
+
+static void generate_twin_koi(Cell *cells, float *lum_buf, int cols, int rows, double t) {
+    clear_grid(cells, lum_buf, cols * rows);
+
+    const double cx = cols * 0.50;
+    const double cy = rows * 0.50;
+    const double aspect = 1.65;
+    double r1 = rows * 0.31;
+    double r2 = (cols / aspect) * 0.20;
+    const double orbit_r = r1 < r2 ? r1 : r2;
+
+    /* 1. Gentle expanding concentric pond ripples (4 silky rings radiating outward). */
+    for (int ri = 0; ri < 4; ri++) {
+        double phase = fmod(t * 0.22 + ri * 0.25, 1.0);
+        double rad = orbit_r * (0.45 + phase * 1.45);
+        double alpha = sin(phase * M_PI);
+        alpha = alpha * alpha * 0.42;
+        if (alpha < 0.05) continue;
+
+        int segs = (int)(rad * 9.0);
+        if (segs < 90) segs = 90;
+        for (int k = 0; k < segs; k++) {
+            double a = ((double)k / (double)segs) * (2.0 * M_PI);
+            /* Soft broken-water-reflection modulation so rings feel organic, not robotic */
+            double mod = 0.5 + 0.5 * sin(a * 5.0 - t * 0.9 + ri * 1.7);
+            if (mod < 0.30) continue;
+            double lum = alpha * (0.45 + 0.55 * mod);
+            int sc = (int)llround(cx + rad * cos(a) * aspect);
+            int sr = (int)llround(cy + rad * sin(a));
+            char ch = (lum > 0.28) ? '~' : ((k % 2 == 0) ? '-' : '.');
+            RGB col = sample_stops(KOI_RIPPLE_STOPS, 6, lum * 1.5);
+            plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.65));
+        }
+    }
+
+    /* 2. Sparse glowing bioluminescent water motes / drifting lotus sparks. */
+    for (int i = 0; i < 85; i++) {
+        int px = (int)((((i * 149 + 23) % 997) / 997.0) * cols);
+        int py = (int)((((i * 89 + 41) % 991) / 991.0) * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        double tw = 0.5 + 0.5 * sin(t * 1.4 + i * 1.1);
+        if (tw < 0.40) continue;
+        double b = 0.22 + 0.55 * tw;
+        RGB base = (i % 2 == 0) ? (RGB){255, 198, 92} : (RGB){92, 224, 255};
+        RGB col = {(uint8_t)(base.r * b), (uint8_t)(base.g * b), (uint8_t)(base.b * b)};
+        char ch = (tw > 0.90) ? '*' : ((tw > 0.68) ? '+' : '.');
+        plot_max(cells, lum_buf, cols, rows, px, py, ch, col, (float)(0.38 * b));
+    }
+
+    /* 3. Two luminous koi orbiting gracefully in a Yin-Yang circle! */
+    const double orbit_ang = t * 0.58;
+    draw_single_koi(cells, lum_buf, cols, rows, cx, cy, aspect, orbit_r, orbit_ang, t, true);
+    draw_single_koi(cells, lum_buf, cols, rows, cx, cy, aspect, orbit_r, orbit_ang + M_PI, t, false);
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, int cols, int rows, double elapsed) {
     if (scene_id == SCENE_BLACKHOLE) {
         generate_blackhole_fast(cells, bh_cache, cols, rows, (float)(elapsed * 1.44));
+    } else if (scene_id == SCENE_KOI) {
+        generate_twin_koi(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
@@ -991,14 +1302,14 @@ static int run_benchmark(int frames, int cols, int rows) {
 
     const int total = cols * rows;
     const double dt = 1.0 / 60.0;
-    const char *names[2] = {"Jellyfish", "Blue Black Hole"};
+    const char *names[SCENE_COUNT] = {"Jellyfish", "Blue Black Hole", "Twin Koi"};
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
            cols, rows, total, frames);
     printf("  One-time init   : %.2f ms (BH active pixels: %d / %d = %.1f%%)\n",
            init_ms, b.bh.pixel_count, total, 100.0 * b.bh.pixel_count / total);
 
-    for (int sc = 0; sc < 2; sc++) {
+    for (int sc = 0; sc < SCENE_COUNT; sc++) {
         double t_gen = 0.0, t_enc = 0.0;
         size_t bytes = 0;
         long long dirty_sum = 0;
@@ -1080,6 +1391,7 @@ int main(int argc, char **argv) {
             const char *s = argv[++i];
             if (strcmp(s, "jellyfish") == 0) forced_scene = SCENE_JELLYFISH;
             else if (strcmp(s, "blackhole") == 0) forced_scene = SCENE_BLACKHOLE;
+            else if (strcmp(s, "koi") == 0) forced_scene = SCENE_KOI;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             bench_frames = atoi(argv[++i]);
