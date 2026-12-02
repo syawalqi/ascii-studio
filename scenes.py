@@ -8,6 +8,7 @@ import random
 from typing import Callable
 
 from canvas import AsciiCanvas, DONUT_RAMP, RenderParams
+from snowy_night import render_snowy_night
 
 
 def _light_dir(light_angle: float) -> tuple[float, float, float]:
@@ -453,6 +454,7 @@ class SceneSpec:
 
 
 SCENES: list[SceneSpec] = [
+    SceneSpec("snowy", "SNOWY NIGHT", "amber", render_snowy_night),
     SceneSpec("donut", "3D DONUT", "crt", render_donut),
     SceneSpec("cube", "3D CUBE", "amber", render_cube),
     SceneSpec("knot", "TREFOIL KNOT", "cyber", render_knot),

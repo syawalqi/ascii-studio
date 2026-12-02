@@ -40,25 +40,29 @@ class AsciiCanvas:
         self.chars: list[str] = [" "] * self.size
         self.zbuf: list[float] = [-1e9] * self.size
         self.intensity: list[float] = [0.0] * self.size
+        self.colors: list[int] = [-1] * self.size  # Optional explicit ANSI 256-color (-1 = use theme)
 
     def clear(self) -> None:
         self.chars = [" "] * self.size
         self.zbuf = [-1e9] * self.size
         self.intensity = [0.0] * self.size
+        self.colors = [-1] * self.size
 
-    def put(self, x: int, y: int, ch: str, intensity: float = 0.7) -> None:
+    def put(self, x: int, y: int, ch: str, intensity: float = 0.7, color: int = -1) -> None:
         if 0 <= x < self.width and 0 <= y < self.height:
             idx = y * self.width + x
             self.chars[idx] = ch
             self.intensity[idx] = intensity
+            self.colors[idx] = color
 
-    def plot_z(self, x: int, y: int, inv_z: float, ch: str, intensity: float) -> None:
+    def plot_z(self, x: int, y: int, inv_z: float, ch: str, intensity: float, color: int = -1) -> None:
         if 0 <= x < self.width and 0 <= y < self.height:
             idx = y * self.width + x
             if inv_z > self.zbuf[idx]:
                 self.zbuf[idx] = inv_z
                 self.chars[idx] = ch
                 self.intensity[idx] = intensity
+                self.colors[idx] = color
 
     def to_plain_text(self) -> str:
         w = self.width
@@ -71,6 +75,7 @@ class AsciiCanvas:
         w = self.width
         chars = self.chars
         intens = self.intensity
+        colors = self.colors
 
         out: list[str] = ["\x1b[H"]
         for y in range(self.height):
@@ -83,9 +88,13 @@ class AsciiCanvas:
                 if ch == " ":
                     parts.append(" ")
                     continue
-                val = intens[idx]
-                ci = 0 if val <= 0.0 else (p_max if val >= 1.0 else int(val * p_max))
-                col = palette[ci]
+                explicit = colors[idx]
+                if explicit >= 0:
+                    col = explicit
+                else:
+                    val = intens[idx]
+                    ci = 0 if val <= 0.0 else (p_max if val >= 1.0 else int(val * p_max))
+                    col = palette[ci]
                 if col != last_col:
                     parts.append(f"\x1b[38;5;{col}m")
                     last_col = col
