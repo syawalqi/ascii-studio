@@ -170,6 +170,7 @@ static bool g_luts_ready = false;
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_resized = 0;
+static double g_aspect = 2.25; /* Auto-detected from TIOCGWINSZ pixel size */
 
 static void on_signal(int sig) {
     if (sig == SIGWINCH) {
@@ -265,7 +266,7 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
 
     const double cx = cols * 0.50;
     const double cy = rows * 0.38;
-    const double aspect = 1.65;
+    const double aspect = g_aspect;
     double r1 = rows * 0.23;
     double r2 = (cols / aspect) * 0.145;
     const double bell_r = r1 < r2 ? r1 : r2;
@@ -552,7 +553,7 @@ static void build_blackhole_cache(BhCache *cache, int cols, int rows,
 
     const double cx = cols * 0.5;
     const double cy = rows * 0.5;
-    const double aspect = 1.65;
+    const double aspect = g_aspect;
     double r1 = rows * 0.195;
     double r2 = (cols / aspect) * 0.115;
     const double shadow_r = r1 < r2 ? r1 : r2;
@@ -1055,7 +1056,7 @@ static void generate_twin_koi(Cell *cells, float *lum_buf, int cols, int rows, d
 
     const double cx = cols * 0.50;
     const double cy = rows * 0.50;
-    const double aspect = 1.65;
+    const double aspect = g_aspect;
     double r1 = rows * 0.31;
     double r2 = (cols / aspect) * 0.20;
     const double orbit_r = r1 < r2 ? r1 : r2;
@@ -1276,7 +1277,7 @@ static void build_earth_cache(EarthCache *ec, int cols, int rows) {
     /* 3. Precompute sphere & atmosphere halo pixels for current terminal size. */
     const double cx = cols * 0.50;
     const double cy = rows * 0.50;
-    const double aspect = 1.65;
+    const double aspect = g_aspect;
     double r1 = rows * 0.40;
     double r2 = (cols / aspect) * 0.25;
     const double R = r1 < r2 ? r1 : r2;
@@ -1580,7 +1581,7 @@ static void banner_draw_rope(Cell *cells, float *lum_buf, int cols, int rows,
 static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, double t) {
     clear_grid(cells, lum_buf, cols * rows);
 
-    const double aspect = 1.65;
+    const double aspect = g_aspect;
     const int horizon = (int)(rows * 0.70);
     const double sea_h = (double)(rows - horizon);
 
@@ -1976,7 +1977,7 @@ static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
 static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, double t) {
     clear_grid(cells, lum_buf, cols * rows);
 
-    const double aspect = 1.65;
+    const double aspect = g_aspect;
     const double base_y = rows - 4.0;
     const double world_w = (double)cols / aspect;
     const double h_scale = (double)rows * 0.78;
@@ -2252,6 +2253,12 @@ static void get_term_size(int *cols, int *rows) {
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0) {
         *cols = ws.ws_col < 48 ? 48 : ws.ws_col;
         *rows = ws.ws_row < 18 ? 18 : ws.ws_row;
+        if (ws.ws_xpixel > 0 && ws.ws_ypixel > 0) {
+            double cw = (double)ws.ws_xpixel / (double)ws.ws_col;
+            double ch = (double)ws.ws_ypixel / (double)ws.ws_row;
+            double a = ch / cw;
+            if (a >= 1.2 && a <= 3.5) g_aspect = a;
+        }
     } else {
         *cols = 180;
         *rows = 68;
