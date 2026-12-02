@@ -196,18 +196,38 @@ def _draw_camel(
     rows: int,
     cx: int,
     base_r: int,
+    with_rider: bool = True,
 ) -> None:
-    """Draw a tiny crisp camel silhouette marching along a dune crest."""
-    art = [
-        "  _  /\\",
-        " / \\/  \\",
-        "/_  \\  /",
-        "  |/ \\|",
-    ]
+    """Draw a detailed ASCII camel (with optional hooded rider) striding left along a dune."""
+    if with_rider:
+        art = [
+            "         o       ",
+            "   __   /|\\      ",
+            "  /o \\  /##\\     ",
+            "  \\__/ /####\\_   ",
+            "    \\\\/#######\\, ",
+            "     \\########/| ",
+            "      | /  \\ |   ",
+            "      |/    \\|   ",
+        ]
+    else:
+        art = [
+            "                 ",
+            "   __   .--.     ",
+            "  /o \\ /####\\    ",
+            "  \\__/ |#####\\_  ",
+            "    \\\\/#######\\, ",
+            "     \\########/| ",
+            "      | /  \\ |   ",
+            "      |/    \\|   ",
+        ]
     h = len(art)
     w = max(len(s) for s in art)
     x0 = cx - w // 2
     y0 = base_r - h
+    rider_rgb: RGB = (138, 52, 34)  # Deep desert cloak terracotta
+    shadow_rgb: RGB = (146, 92, 54)
+
     for r_i, line in enumerate(art):
         r = y0 + r_i
         if not (0 <= r < rows):
@@ -219,7 +239,20 @@ def _draw_camel(
             if 0 <= c < cols:
                 idx = r * cols + c
                 grid_ch[idx] = ch
-                grid_col[idx] = INK_CARAVAN
+                if with_rider and r_i <= 2 and c_i >= 7:
+                    grid_col[idx] = rider_rgb
+                else:
+                    grid_col[idx] = INK_CARAVAN
+                grid_lum[idx] = 0.15
+
+    # Subtle ground shadow cast left of the camel's hooves.
+    if 0 <= base_r < rows:
+        for dx in range(-4, 5):
+            sc = cx + dx
+            if 0 <= sc < cols:
+                idx = base_r * cols + sc
+                grid_ch[idx] = "_" if abs(dx) < 3 else "."
+                grid_col[idx] = shadow_rgb
                 grid_lum[idx] = 0.15
 
 
@@ -348,10 +381,10 @@ def generate_desert_grid(cols: int, rows: int, t: float) -> tuple[list[str], lis
         # Place the camel caravan walking along dune layer 1!
         if layer_idx == 1:
             for k in range(3):
-                u = (0.58 + k * 0.048 - t * 0.004) % 0.92 + 0.04
+                u = (0.56 + k * 0.085 - t * 0.004) % 0.90 + 0.05
                 cc = int(u * cols)
                 cr = int(_dune_y(u, 1)[0] * rows) + 1
-                _draw_camel(grid_ch, grid_col, grid_lum, cols, rows, cc, cr)
+                _draw_camel(grid_ch, grid_col, grid_lum, cols, rows, cc, cr, with_rider=(k != 1))
 
         # Place the tranquil turquoise desert oasis & date palms in the valley of dune layer 2!
         if layer_idx == 2:
