@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from aurora import generate_aurora_grid
+from blackhole import generate_blackhole_grid
 from cyberpunk import generate_cyberpunk_grid
 from desert import generate_desert_grid
 from forest_lake import generate_forest_lake_grid
@@ -27,7 +28,12 @@ def _make_bg(scene: str, width: int, height: int) -> Image.Image:
     draw = ImageDraw.Draw(bg)
     for y in range(height):
         frac = y / max(1, height - 1)
-        if scene == "lake":
+        if scene == "blackhole":
+            # Deep cosmic void with ultra-subtle sapphire space depth
+            r = 2
+            g = int(4 + 3 * (1.0 - abs(frac - 0.5) * 2.0))
+            b = int(9 + 8 * (1.0 - abs(frac - 0.5) * 2.0))
+        elif scene == "lake":
             if frac < 0.34:
                 u = frac / 0.34
                 # Dappled bright morning sky peeking through the forest canopy
@@ -122,7 +128,12 @@ def render_wallpaper_png(
         wide_halo = sun_halo.filter(ImageFilter.GaussianBlur(radius=28.0))
         wide_halo = ImageEnhance.Brightness(wide_halo).enhance(0.85)
         composed = ImageChops.screen(bg, wide_halo)
-        if scene == "lake":
+        if scene == "blackhole":
+            # Deep cosmic void with ultra-subtle sapphire space depth
+            r = 2
+            g = int(4 + 3 * (1.0 - abs(frac - 0.5) * 2.0))
+            b = int(9 + 8 * (1.0 - abs(frac - 0.5) * 2.0))
+        elif scene == "lake":
             composed = ImageChops.screen(composed, ImageEnhance.Brightness(tight_glint).enhance(0.75))
         c_draw = ImageDraw.Draw(composed)
         for r in range(rows):
@@ -137,7 +148,10 @@ def render_wallpaper_png(
         composed.save(out_path, format="PNG", optimize=True)
         return out_path
 
-    if scene == "cyberpunk":
+    if scene == "blackhole":
+        grid_ch, grid_col, grid_lum = generate_blackhole_grid(cols, rows, time_val)
+        glow_thresh = 0.24
+    elif scene == "cyberpunk":
         grid_ch, grid_col, grid_lum = generate_cyberpunk_grid(cols, rows, time_val)
         glow_thresh = 0.28
     else:
@@ -180,7 +194,7 @@ def render_wallpaper_png(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export high-res pure-ASCII wallpaper PNG")
-    parser.add_argument("--scene", choices=["aurora", "cyberpunk", "desert", "lake"], default="aurora", help="Scene to render")
+    parser.add_argument("--scene", choices=["aurora", "cyberpunk", "desert", "lake", "blackhole"], default="aurora", help="Scene to render")
     parser.add_argument("--out", type=Path, default=None, help="Output PNG path")
     parser.add_argument("--width", type=int, default=1920, help="Image width in pixels")
     parser.add_argument("--height", type=int, default=1080, help="Image height in pixels")

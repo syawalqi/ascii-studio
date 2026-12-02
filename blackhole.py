@@ -12,7 +12,162 @@ from __future__ import annotations
 
 import math
 
+from aurora import RGB, _lerp_rgb
 from canvas import AsciiCanvas, RenderParams
+
+# Organic pure-ASCII plasma ramp (sparse punctuation -> dense letters/symbols)
+ORGANIC_RAMP = ".:;!litrfvxcznuoae8B$#@Q"
+
+# 24-bit RGB Blue Quasar / Gargantua heat stops (deep cosmic indigo -> electric cyan -> ice-white core)
+_BLUE_QUASAR_STOPS: list[RGB] = [
+    (12, 24, 68),
+    (18, 48, 128),
+    (24, 88, 188),
+    (36, 148, 232),
+    (74, 206, 252),
+    (156, 238, 255),
+    (238, 252, 255),
+]
+
+
+def _sample_stops(stops: list[RGB], u: float) -> RGB:
+    u = max(0.0, min(0.9999, u))
+    scaled = u * (len(stops) - 1)
+    idx = int(scaled)
+    return _lerp_rgb(stops[idx], stops[idx + 1], scaled - idx)
+
+
+def generate_blackhole_grid(
+    cols: int,
+    rows: int,
+    t: float = 2.4,
+    tilt_deg: float = 17.0,
+    inclination: float = 0.21,
+) -> tuple[list[str], list[RGB], list[float]]:
+    """Generate an ultra-dense 24-bit RGB 17-deg tilted Blue Gargantua Black Hole."""
+    total = cols * rows
+    grid_ch = [" "] * total
+    grid_col: list[RGB] = [(0, 0, 0)] * total
+    grid_lum = [0.0] * total
+
+    cx = cols * 0.5
+    cy = rows * 0.5
+    aspect = 1.65  # Monospace cell height/width ratio
+    shadow_r = min(rows * 0.195, (cols / aspect) * 0.115)
+    inv_shadow = 1.0 / max(1.0, shadow_r)
+
+    tilt_rad = math.radians(tilt_deg)
+    cos_t = math.cos(tilt_rad)
+    sin_t = math.sin(tilt_rad)
+    inv_inc = 1.0 / max(0.10, inclination)
+    max_disk_r = 4.55
+    ramp_max = len(ORGANIC_RAMP) - 1
+
+    # 1. Gravitationally lensed deep-space starfield (cool starlight white, ice-blue, soft violet).
+    for i in range(220):
+        ux = (((i * 131 + 17) % 997) / 997.0 - 0.5) * (cols / aspect)
+        uy = (((i * 73 + 29) % 991) / 991.0 - 0.5) * rows
+        sr = math.hypot(ux, uy) * inv_shadow
+        if sr < 1.15:
+            continue
+        defl = 0.48 / (sr * sr + 0.22)
+        sc = int(cx + ux * (1.0 + defl) * aspect)
+        srw = int(cy + uy * (1.0 + defl))
+        if 0 <= sc < cols and 0 <= srw < rows:
+            idx = srw * cols + sc
+            tw = 0.5 + 0.5 * math.sin(t * 1.9 + ((i * 19) % 100) / 14.0)
+            if tw < 0.22:
+                continue
+            grid_ch[idx] = "*" if tw > 0.88 else ("+" if tw > 0.62 else ".")
+            tint = (242, 248, 255) if i % 5 == 0 else ((155, 212, 255) if i % 2 == 0 else (182, 168, 255))
+            b = 0.45 + 0.55 * tw
+            grid_col[idx] = (int(tint[0] * b), int(tint[1] * b), int(tint[2] * b))
+            grid_lum[idx] = 0.45 * b
+
+    # 2. Continuous 17-degree tilted Blue Gargantua field with directional photon ring.
+    for row in range(rows):
+        dy = (row + 0.5) - cy
+        dy_n = dy * inv_shadow
+        row_off = row * cols
+        for col in range(cols):
+            dx = ((col + 0.5) - cx) / aspect
+            dx_n = dx * inv_shadow
+            if dx_n * dx_n + dy_n * dy_n > (max_disk_r * 1.15) ** 2:
+                continue
+
+            rx = dx_n * cos_t + dy_n * sin_t
+            ry = -dx_n * sin_t + dy_n * cos_t
+            r = math.hypot(rx, ry)
+
+            yd = ry * inv_inc
+            r_disk = math.hypot(rx, yd)
+            ang_disk = math.atan2(yd, rx)
+
+            # A. Swirling Keplerian accretion disk + Doppler beaming
+            disk_lum = _disk_plasma(r_disk, ang_disk, t, rx, max_r=max_disk_r)
+            if r < 1.0:
+                front_lum = 0.0 if yd <= 0.0 else disk_lum * min(1.0, yd / 0.24)
+            else:
+                front_lum = disk_lum
+
+            # B. Gravitationally lensed upper & lower arches hugging the event horizon
+            lensed_lum = 0.0
+            if 0.96 <= r <= 1.85:
+                arch_r = 1.05 + (r - 0.98) * 2.9
+                arch_ang = math.atan2(-abs(ry) - 0.12, rx)
+                arch_weight = 0.96 if ry < 0 else 0.64
+                arch_env = math.sin(min(1.0, abs(ry) / max(0.15, r)) * (math.pi * 0.5)) ** 0.65
+                lensed_lum = _disk_plasma(arch_r, arch_ang, t, rx, max_r=3.7) * arch_weight * arch_env
+
+            # C. Thin blazing photon ring with directional tangent strokes (/ | \ -)
+            ring_lum = 0.0
+            if 0.91 <= r <= 1.16:
+                rd = abs(r - 1.00)
+                ang_r = math.atan2(ry, rx)
+                hot = 0.86 + 0.14 * math.sin(ang_r * 3.0 - t * 4.0)
+                dop_r = 0.94 - 0.14 * (rx / max(0.2, r))
+                ring_lum = math.exp(-((rd * 16.5) ** 2)) * 0.98 * hot * dop_r
+
+            idx = row_off + col
+            is_ring = False
+            if r < 0.97:
+                lum = front_lum
+                if lum <= 0.06:
+                    # Pitch-black event horizon void!
+                    grid_ch[idx] = " "
+                    grid_col[idx] = (0, 0, 0)
+                    grid_lum[idx] = 0.0
+                    continue
+            else:
+                lum = max(front_lum, lensed_lum, ring_lum)
+                if ring_lum >= front_lum and ring_lum >= lensed_lum and ring_lum > 0.45:
+                    is_ring = True
+                if front_lum > 0.22 and ring_lum > 0.22:
+                    lum = min(1.0, lum + 0.22)
+
+            if lum <= 0.06:
+                continue
+
+            if is_ring:
+                tang = math.atan2(dx, -dy)
+                a_norm = ((tang % math.pi) + math.pi) % math.pi
+                if a_norm < 0.39 or a_norm >= 2.75:
+                    ch = "-"
+                elif a_norm < 1.18:
+                    ch = "\\"
+                elif a_norm < 1.96:
+                    ch = "|"
+                else:
+                    ch = "/"
+            else:
+                jitter = (col * 17 + row * 31) & 1
+                ch = ORGANIC_RAMP[max(0, min(ramp_max, int(lum * ramp_max) - jitter))]
+
+            grid_ch[idx] = ch
+            grid_col[idx] = _sample_stops(_BLUE_QUASAR_STOPS, lum)
+            grid_lum[idx] = lum
+
+    return (grid_ch, grid_col, grid_lum)
 
 
 # Sleek pure-ASCII luminance ramp (dim outer dust -> blazing white-hot plasma).
