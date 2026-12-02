@@ -11,6 +11,7 @@ from aurora import render_aurora
 from blackhole import render_blackhole
 from canvas import AsciiCanvas, DONUT_RAMP, RenderParams
 from cyberpunk import render_cyberpunk
+from desert import render_desert
 
 
 def _light_dir(light_angle: float) -> tuple[float, float, float]:
@@ -378,6 +379,7 @@ class SceneSpec:
 SCENES: list[SceneSpec] = [
     SceneSpec("aurora", "AURORA", "cyber", render_aurora),
     SceneSpec("cyberpunk", "CYBERPUNK", "cyber", render_cyberpunk),
+    SceneSpec("desert", "DESERT", "amber", render_desert),
     SceneSpec("blackhole", "BLACK HOLE", "amber", render_blackhole),
     SceneSpec("donut", "3D DONUT", "crt", render_donut),
     SceneSpec("cube", "3D CUBE", "amber", render_cube),

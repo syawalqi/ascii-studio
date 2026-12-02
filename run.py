@@ -63,7 +63,7 @@ def _format_hud(scene_idx: int, params: RenderParams) -> str:
     spin = "AUTO" if params.auto_spin else "MANUAL"
     return (
         f" {tabs} | {theme_name} | {spin} {params.speed:.1f}x | "
-        f"[1-8] Scene [WASD] Tilt [L] Light [C] Color [Space] Spin [+/-] Speed [Q] Quit"
+        f"[1-9] Scene [WASD] Tilt [L] Light [C] Color [Space] Spin [+/-] Speed [Q] Quit"
     )
 
 
@@ -89,7 +89,7 @@ def _run_interactive(start_scene_idx: int, theme_override: str | None) -> None:
             for key in _read_keys():
                 if key in ("ESC", "CTRL_C", "q", "Q"):
                     return
-                if key in ("1", "2", "3", "4", "5", "6", "7", "8"):
+                if key in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
                     idx = int(key) - 1
                     if idx < len(SCENES):
                         scene_idx = idx
