@@ -50,7 +50,8 @@ enum SceneId {
     SCENE_JELLYFISH = 0,
     SCENE_BLACKHOLE = 1,
     SCENE_KOI = 2,
-    SCENE_COUNT = 3
+    SCENE_EARTH = 3,
+    SCENE_COUNT = 4
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -1056,12 +1057,458 @@ static void generate_twin_koi(Cell *cells, float *lum_buf, int cols, int rows, d
     draw_single_koi(cells, lum_buf, cols, rows, cx, cy, aspect, orbit_r, orbit_ang + M_PI, t, false);
 }
 
+/* ============================================================================
+ * Scene 4: Rotating 3D Earth (Pre-Baked Equirectangular World + Sphere Cache)
+ * ============================================================================ */
+
+enum {
+    EARTH_TEX_W = 512,
+    EARTH_TEX_H = 256,
+    EARTH_CLD_W = 256,
+    EARTH_CLD_H = 128
+};
+
+enum EarthBiome {
+    BIOME_SEA  = 0,
+    BIOME_LAND = 1,
+    BIOME_SAND = 2,
+    BIOME_ICE  = 3
+};
+
+typedef struct {
+    int32_t idx;
+    uint16_t u0;       /* Precomputed longitude texel [0..511] */
+    uint16_t v0;       /* Precomputed latitude texel [0..255] */
+    uint16_t cu0;      /* Cloud longitude texel [0..255] */
+    uint16_t cv0;      /* Cloud latitude texel [0..127] */
+    float lum;         /* Sun dot product [-1..1] */
+    float spec;        /* Ocean specular glint [0..1] */
+    float atmo;        /* Fresnel atmospheric rim glow [0..1] */
+} EarthPixel;
+
+typedef struct {
+    int32_t idx;
+    char ch;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+} EarthHalo;
+
+typedef struct {
+    EarthPixel *pixels;
+    int pixel_count;
+    EarthHalo *halo;
+    int halo_count;
+    BhStar stars[200];
+    int star_count;
+    /* Packed world texel: bits 0..1 = biome, bits 2..6 = height/shade (0..31), bit 7 = city */
+    uint8_t *world_tex;
+    uint8_t *cloud_tex;
+    RGB sea_lut[64];
+    RGB land_lut[64];
+    RGB sand_lut[64];
+    RGB atmo_lut[64];
+} EarthCache;
+
+static inline float earth_hash3(int x, int y, int z, int seed) {
+    uint32_t h = (uint32_t)(x * 374761393 + y * 668265263 + z * 2147483647 + seed * 1274126177);
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= (h >> 16);
+    return (float)(h & 0xFFFFu) / 65535.0f;
+}
+
+static float earth_noise3(float x, float y, float z, int seed) {
+    int ix = (int)floorf(x), iy = (int)floorf(y), iz = (int)floorf(z);
+    float fx = x - (float)ix, fy = y - (float)iy, fz = z - (float)iz;
+    fx = fx * fx * (3.0f - 2.0f * fx);
+    fy = fy * fy * (3.0f - 2.0f * fy);
+    fz = fz * fz * (3.0f - 2.0f * fz);
+
+    float c000 = earth_hash3(ix,     iy,     iz,     seed);
+    float c100 = earth_hash3(ix + 1, iy,     iz,     seed);
+    float c010 = earth_hash3(ix,     iy + 1, iz,     seed);
+    float c110 = earth_hash3(ix + 1, iy + 1, iz,     seed);
+    float c001 = earth_hash3(ix,     iy,     iz + 1, seed);
+    float c101 = earth_hash3(ix + 1, iy,     iz + 1, seed);
+    float c011 = earth_hash3(ix,     iy + 1, iz + 1, seed);
+    float c111 = earth_hash3(ix + 1, iy + 1, iz + 1, seed);
+
+    float x00 = c000 + (c100 - c000) * fx;
+    float x10 = c010 + (c110 - c010) * fx;
+    float x01 = c001 + (c101 - c001) * fx;
+    float x11 = c011 + (c111 - c011) * fx;
+    float y0 = x00 + (x10 - x00) * fy;
+    float y1 = x01 + (x11 - x01) * fy;
+    return y0 + (y1 - y0) * fz;
+}
+
+static float earth_fbm3(float x, float y, float z, int octaves, int seed) {
+    float sum = 0.0f, amp = 0.5f, norm = 0.0f;
+    for (int o = 0; o < octaves; o++) {
+        sum += amp * earth_noise3(x, y, z, seed + o * 17);
+        norm += amp;
+        x *= 2.03f; y *= 2.03f; z *= 2.03f;
+        amp *= 0.5f;
+    }
+    return sum / norm;
+}
+
+static void build_earth_cache(EarthCache *ec, int cols, int rows) {
+    memset(ec, 0, sizeof(*ec));
+
+    static const RGB SEA_STOPS[5]  = {{4, 16, 48}, {10, 42, 106}, {20, 80, 168}, {42, 122, 208}, {98, 168, 236}};
+    static const RGB LAND_STOPS[5] = {{12, 42, 16}, {30, 90, 34}, {58, 138, 52}, {106, 172, 72}, {168, 200, 112}};
+    static const RGB SAND_STOPS[4] = {{74, 52, 24}, {154, 120, 64}, {216, 184, 120}, {240, 220, 168}};
+    static const RGB ATMO_STOPS[4] = {{10, 42, 106}, {28, 96, 202}, {68, 152, 244}, {152, 212, 255}};
+
+    for (int i = 0; i < 64; i++) {
+        double u = (double)i / 63.0;
+        ec->sea_lut[i]  = sample_stops(SEA_STOPS, 5, u);
+        ec->land_lut[i] = sample_stops(LAND_STOPS, 5, u);
+        ec->sand_lut[i] = sample_stops(SAND_STOPS, 4, u);
+        ec->atmo_lut[i] = sample_stops(ATMO_STOPS, 4, u);
+    }
+
+    /* 1. Bake 512x256 seamless spherical 3D FBM world texture (continents, deserts, ice, cities). */
+    ec->world_tex = malloc((size_t)(EARTH_TEX_W * EARTH_TEX_H));
+    ec->cloud_tex = malloc((size_t)(EARTH_CLD_W * EARTH_CLD_H));
+    if (!ec->world_tex || !ec->cloud_tex) return;
+
+    for (int v = 0; v < EARTH_TEX_H; v++) {
+        float lat_a = (((float)v + 0.5f) / (float)EARTH_TEX_H - 0.5f) * (float)M_PI;
+        float by = sinf(lat_a);
+        float r_lat = cosf(lat_a);
+        float abs_lat = fabsf(by);
+        int row_off = v * EARTH_TEX_W;
+
+        for (int u = 0; u < EARTH_TEX_W; u++) {
+            float lon_a = ((float)u / (float)EARTH_TEX_W) * (float)(2.0 * M_PI);
+            float bx = r_lat * cosf(lon_a);
+            float bz = r_lat * sinf(lon_a);
+
+            float h = earth_fbm3(bx * 1.65f + 3.1f, by * 1.65f + 1.7f, bz * 1.65f + 2.3f, 4, 11);
+            bool is_land = h > 0.515f;
+            bool is_ice = (abs_lat > 0.86f) || (abs_lat > 0.74f && is_land);
+            bool is_sand = false;
+            if (is_land && !is_ice && abs_lat < 0.48f) {
+                float dry = earth_fbm3(bx * 2.4f + 7.0f, by * 2.4f, bz * 2.4f + 4.0f, 2, 37);
+                is_sand = dry > 0.56f;
+            }
+
+            uint8_t biome = is_ice ? BIOME_ICE : (is_sand ? BIOME_SAND : (is_land ? BIOME_LAND : BIOME_SEA));
+            int h_q = (int)(clampd(h, 0.0, 1.0) * 31.0);
+            uint8_t city_bit = 0;
+            if (is_land && !is_ice && abs_lat < 0.68f) {
+                float c_n = earth_fbm3(bx * 11.5f, by * 11.5f, bz * 11.5f, 2, 71);
+                float coast = (h < 0.62f) ? 0.04f : 0.0f;
+                if (c_n + coast > 0.65f) city_bit = 0x80u;
+            }
+            ec->world_tex[row_off + u] = (uint8_t)((biome & 3u) | ((h_q & 31) << 2) | city_bit);
+        }
+    }
+
+    /* 2. Bake 256x128 drifting swirling cloud layer. */
+    for (int v = 0; v < EARTH_CLD_H; v++) {
+        float lat_a = (((float)v + 0.5f) / (float)EARTH_CLD_H - 0.5f) * (float)M_PI;
+        float by = sinf(lat_a);
+        float r_lat = cosf(lat_a);
+        int row_off = v * EARTH_CLD_W;
+
+        for (int u = 0; u < EARTH_CLD_W; u++) {
+            float lon_a = ((float)u / (float)EARTH_CLD_W) * (float)(2.0 * M_PI);
+            float bx = r_lat * cosf(lon_a);
+            float bz = r_lat * sinf(lon_a);
+            float cl = earth_fbm3(bx * 2.6f + 1.2f, by * 3.8f - 0.8f, bz * 2.6f + 4.5f, 3, 97);
+            float val = (cl - 0.54f) * 3.8f;
+            if (val < 0.0f) val = 0.0f;
+            if (val > 1.0f) val = 1.0f;
+            ec->cloud_tex[row_off + u] = (uint8_t)(val * 255.0f);
+        }
+    }
+
+    /* 3. Precompute sphere & atmosphere halo pixels for current terminal size. */
+    const double cx = cols * 0.50;
+    const double cy = rows * 0.50;
+    const double aspect = 1.65;
+    double r1 = rows * 0.40;
+    double r2 = (cols / aspect) * 0.25;
+    const double R = r1 < r2 ? r1 : r2;
+    const double inv_R = 1.0 / (R > 1.0 ? R : 1.0);
+
+    /* Sun direction (upper-left-front) */
+    const double l_len = sqrt(0.78 * 0.78 + 0.24 * 0.24 + 0.58 * 0.58);
+    const double lx = -0.78 / l_len, ly = -0.24 / l_len, lz = 0.58 / l_len;
+    /* Earth's 23.4-deg axial tilt */
+    const double tilt = 0.4084;
+    const double ct = cos(tilt), st = sin(tilt);
+
+    /* Deep-space twinkling stars outside the globe + atmosphere halo. */
+    for (int i = 0; i < 200; i++) {
+        int px = (int)((((i * 131 + 17) % 997) / 997.0) * cols);
+        int py = (int)((((i * 73 + 29) % 991) / 991.0) * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        double dx = ((px + 0.5) - cx) / aspect;
+        double dy = (py + 0.5) - cy;
+        if (hypot(dx, dy) * inv_R < 1.13) continue;
+        BhStar *st_p = &ec->stars[ec->star_count++];
+        st_p->idx = py * cols + px;
+        st_p->phase = (float)(((i * 19) % 100) / 14.0);
+        RGB tint = (i % 5 == 0) ? (RGB){242, 248, 255}
+                 : ((i % 2 == 0) ? (RGB){165, 212, 255} : (RGB){208, 196, 255});
+        st_p->r = tint.r; st_p->g = tint.g; st_p->b = tint.b;
+    }
+
+    int pix_cap = (cols * rows) / 2 + 256;
+    int halo_cap = (cols + rows) * 16 + 256;
+    ec->pixels = malloc((size_t)pix_cap * sizeof(EarthPixel));
+    ec->halo = malloc((size_t)halo_cap * sizeof(EarthHalo));
+    if (!ec->pixels || !ec->halo) return;
+
+    int r_pad = (int)(R * 1.14) + 2;
+    int c_pad = (int)(R * aspect * 1.14) + 2;
+    int r0 = (int)cy - r_pad; if (r0 < 0) r0 = 0;
+    int r1_i = (int)cy + r_pad; if (r1_i > rows) r1_i = rows;
+    int c0 = (int)cx - c_pad; if (c0 < 0) c0 = 0;
+    int c1_i = (int)cx + c_pad; if (c1_i > cols) c1_i = cols;
+
+    for (int row = r0; row < r1_i; row++) {
+        double dy = (row + 0.5) - cy;
+        double ny = dy * inv_R;
+        int row_off = row * cols;
+
+        for (int col = c0; col < c1_i; col++) {
+            double dx = ((col + 0.5) - cx) / aspect;
+            double nx = dx * inv_R;
+            double d2 = nx * nx + ny * ny;
+            if (d2 >= 1.11 * 1.11) continue;
+
+            if (d2 >= 1.0) {
+                /* Thin glowing blue Rayleigh atmosphere halo around the lit limb! */
+                double d = sqrt(d2);
+                double glow = (1.11 - d) / 0.11;
+                double lit = clampd(0.32 + (nx * lx + ny * ly) / d * 0.85, 0.0, 1.0);
+                double a_val = glow * glow * lit;
+                if (a_val < 0.07) continue;
+                if (ec->halo_count >= halo_cap) {
+                    halo_cap *= 2;
+                    EarthHalo *g = realloc(ec->halo, (size_t)halo_cap * sizeof(EarthHalo));
+                    if (!g) break;
+                    ec->halo = g;
+                }
+                RGB acol = ec->atmo_lut[(int)(clampd(a_val * 1.35, 0.0, 1.0) * 63.0)];
+                EarthHalo *hp = &ec->halo[ec->halo_count++];
+                hp->idx = row_off + col;
+                hp->ch = (a_val > 0.45) ? ':' : '.';
+                hp->r = (uint8_t)(acol.r * clampd(a_val * 1.4, 0.25, 1.0));
+                hp->g = (uint8_t)(acol.g * clampd(a_val * 1.4, 0.25, 1.0));
+                hp->b = (uint8_t)(acol.b * clampd(a_val * 1.4, 0.25, 1.0));
+                continue;
+            }
+
+            double nz = sqrt(1.0 - d2);
+            double lum = nx * lx + ny * ly + nz * lz;
+
+            /* Undo axial tilt so pole is aligned with Y, then precompute (lon0, lat)! */
+            double ax = nx * ct + ny * st;
+            double ay = -nx * st + ny * ct;
+            double lon0 = atan2(nz, ax); /* [-pi..pi] */
+            if (lon0 < 0.0) lon0 += 2.0 * M_PI;
+            double lat_a = asin(clampd(ay, -1.0, 1.0)); /* [-pi/2..pi/2] */
+
+            int u0 = (int)((lon0 / (2.0 * M_PI)) * EARTH_TEX_W) & (EARTH_TEX_W - 1);
+            int v0 = (int)(((lat_a / M_PI) + 0.5) * EARTH_TEX_H);
+            if (v0 < 0) v0 = 0;
+            if (v0 >= EARTH_TEX_H) v0 = EARTH_TEX_H - 1;
+
+            int cu0 = (int)((lon0 / (2.0 * M_PI)) * EARTH_CLD_W) & (EARTH_CLD_W - 1);
+            int cv0 = (int)(((lat_a / M_PI) + 0.5) * EARTH_CLD_H);
+            if (cv0 < 0) cv0 = 0;
+            if (cv0 >= EARTH_CLD_H) cv0 = EARTH_CLD_H - 1;
+
+            if (ec->pixel_count >= pix_cap) {
+                pix_cap *= 2;
+                EarthPixel *g = realloc(ec->pixels, (size_t)pix_cap * sizeof(EarthPixel));
+                if (!g) break;
+                ec->pixels = g;
+            }
+            EarthPixel *ep = &ec->pixels[ec->pixel_count++];
+            ep->idx = row_off + col;
+            ep->u0 = (uint16_t)u0;
+            ep->v0 = (uint16_t)v0;
+            ep->cu0 = (uint16_t)cu0;
+            ep->cv0 = (uint16_t)cv0;
+            ep->lum = (float)lum;
+            ep->spec = (lum > 0.0) ? (float)pow(lum, 10.0) : 0.0f;
+            ep->atmo = (float)(pow(1.0 - nz, 2.5) * clampd(lum + 0.35, 0.0, 1.0));
+        }
+    }
+
+    if (ec->pixel_count > 0) {
+        EarthPixel *s = realloc(ec->pixels, (size_t)ec->pixel_count * sizeof(EarthPixel));
+        if (s) ec->pixels = s;
+    }
+    if (ec->halo_count > 0) {
+        EarthHalo *s = realloc(ec->halo, (size_t)ec->halo_count * sizeof(EarthHalo));
+        if (s) ec->halo = s;
+    }
+}
+
+static void free_earth_cache(EarthCache *ec) {
+    free(ec->pixels);
+    free(ec->halo);
+    free(ec->world_tex);
+    free(ec->cloud_tex);
+    memset(ec, 0, sizeof(*ec));
+}
+
+static void generate_earth_fast(Cell *cells, const EarthCache *ec, int cols, int rows, float t) {
+    const Cell empty = {' ', 0, 0, 0};
+    int total = cols * rows;
+    for (int i = 0; i < total; i++) {
+        cells[i] = empty;
+    }
+
+    /* 1. Twinkling deep-space stars. */
+    const float t_star = t * 1.4f;
+    for (int i = 0; i < ec->star_count; i++) {
+        const BhStar *st = &ec->stars[i];
+        float tw = 0.5f + 0.5f * sinf(t_star + st->phase);
+        if (tw < 0.28f) continue;
+        float b = 0.42f + 0.58f * tw;
+        Cell *dst = &cells[st->idx];
+        dst->ch = (tw > 0.88f) ? '*' : ((tw > 0.62f) ? '+' : '.');
+        dst->r = (uint8_t)(st->r * b);
+        dst->g = (uint8_t)(st->g * b);
+        dst->b = (uint8_t)(st->b * b);
+    }
+
+    /* 2. Static glowing blue atmosphere halo. */
+    const int hn = ec->halo_count;
+    const EarthHalo *halo = ec->halo;
+    for (int i = 0; i < hn; i++) {
+        Cell *dst = &cells[halo[i].idx];
+        dst->ch = halo[i].ch;
+        dst->r = halo[i].r;
+        dst->g = halo[i].g;
+        dst->b = halo[i].b;
+    }
+
+    /* 3. Spinning 3D Globe: pure integer longitude shift (ZERO trig per pixel!). */
+    const int u_shift = (int)(t * 18.0f) & (EARTH_TEX_W - 1);
+    const int cu_shift = (int)(t * 11.5f) & (EARTH_CLD_W - 1); /* Clouds drift slightly slower */
+    const int n = ec->pixel_count;
+    const EarthPixel *pixels = ec->pixels;
+    const uint8_t *wtex = ec->world_tex;
+    const uint8_t *ctex = ec->cloud_tex;
+
+    for (int i = 0; i < n; i++) {
+        const EarthPixel *ep = &pixels[i];
+        int u = (ep->u0 + u_shift) & (EARTH_TEX_W - 1);
+        uint8_t packed = wtex[((int)ep->v0 * EARTH_TEX_W) + u];
+        uint8_t biome = packed & 3u;
+        float h_val = (float)((packed >> 2) & 31u) * (1.0f / 31.0f);
+        bool has_city = (packed & 0x80u) != 0;
+
+        float lum = ep->lum;
+        Cell *dst = &cells[ep->idx];
+
+        /* Night side: dark midnight blue/green globe + sparkling golden city lights! */
+        if (lum < -0.06f) {
+            if (has_city) {
+                float glow = (lum < -0.22f) ? 1.0f : ((-lum - 0.06f) / 0.16f);
+                dst->ch = (h_val > 0.58f && glow > 0.7f) ? '*' : ((glow > 0.45f) ? '+' : '.');
+                dst->r = (uint8_t)(195.0f + 60.0f * glow);
+                dst->g = (uint8_t)(138.0f + 78.0f * glow);
+                dst->b = (uint8_t)(42.0f + 68.0f * glow);
+            } else if (biome != BIOME_SEA) {
+                dst->ch = ':';
+                dst->r = 16; dst->g = 32; dst->b = 28;
+            } else {
+                dst->ch = '.';
+                dst->r = 10; dst->g = 20; dst->b = 46;
+            }
+            continue;
+        }
+
+        /* Twilight sunset terminator band (warm amber-crimson rim between day and night) */
+        if (lum < 0.06f) {
+            float tf = (lum + 0.06f) * (1.0f / 0.12f);
+            dst->ch = (tf > 0.5f) ? 'r' : ':';
+            dst->r = (uint8_t)(72.0f + 135.0f * tf);
+            dst->g = (uint8_t)(32.0f + 72.0f * tf);
+            dst->b = (uint8_t)(22.0f + 30.0f * tf);
+            continue;
+        }
+
+        float s = lum * 1.12f + 0.14f;
+        if (s > 1.0f) s = 1.0f;
+
+        /* Drifting bright white clouds */
+        int cu = (ep->cu0 + cu_shift) & (EARTH_CLD_W - 1);
+        uint8_t cl_b = ctex[((int)ep->cv0 * EARTH_CLD_W) + cu];
+        if (cl_b > 96) {
+            float cf = (float)cl_b * (1.0f / 255.0f);
+            float clum = s * (0.55f + 0.45f * cf);
+            int r_idx = (int)(clum * (float)JF_RAMP_MAX);
+            if (r_idx < 2) r_idx = 2;
+            if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+            dst->ch = JF_RAMP[r_idx];
+            uint8_t v = (uint8_t)(120.0f + 135.0f * clum);
+            dst->r = (uint8_t)(v * 0.94f);
+            dst->g = (uint8_t)(v * 0.97f);
+            dst->b = v;
+            continue;
+        }
+
+        /* Surface biome shading + blue atmospheric Fresnel limb scattering */
+        RGB col;
+        float shade = s;
+        if (biome == BIOME_ICE) {
+            uint8_t v = (uint8_t)(155.0f + 100.0f * s);
+            col = (RGB){(uint8_t)(v * 0.92f), (uint8_t)(v * 0.97f), v};
+            shade = 0.72f + 0.28f * s;
+        } else if (biome == BIOME_SAND) {
+            int li = (int)(s * 63.0f);
+            col = ec->sand_lut[li];
+        } else if (biome == BIOME_LAND) {
+            float l_s = s * (0.68f + 0.55f * h_val);
+            if (l_s > 1.0f) l_s = 1.0f;
+            col = ec->land_lut[(int)(l_s * 63.0f)];
+            shade = l_s;
+        } else {
+            float sea_s = s * 0.78f + ep->spec * 0.45f;
+            if (sea_s > 1.0f) sea_s = 1.0f;
+            col = ec->sea_lut[(int)(sea_s * 63.0f)];
+            shade = sea_s;
+        }
+
+        /* Blend subtle electric-blue atmosphere glow along the curved horizon */
+        if (ep->atmo > 0.08f) {
+            float af = ep->atmo * 0.75f;
+            if (af > 0.75f) af = 0.75f;
+            col = lerp_rgb_f(col, (RGB){110, 188, 255}, af);
+            if (shade < af) shade = af;
+        }
+
+        int r_idx = (int)(shade * (float)JF_RAMP_MAX);
+        if (r_idx < 1) r_idx = 1;
+        if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+        dst->ch = JF_RAMP[r_idx];
+        dst->r = col.r;
+        dst->g = col.g;
+        dst->b = col.b;
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
-                           const BhCache *bh_cache, int cols, int rows, double elapsed) {
+                           const BhCache *bh_cache, const EarthCache *earth_cache,
+                           int cols, int rows, double elapsed) {
     if (scene_id == SCENE_BLACKHOLE) {
         generate_blackhole_fast(cells, bh_cache, cols, rows, (float)(elapsed * 1.44));
     } else if (scene_id == SCENE_KOI) {
         generate_twin_koi(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_EARTH) {
+        generate_earth_fast(cells, earth_cache, cols, rows, (float)elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
@@ -1294,6 +1741,7 @@ typedef struct {
     float *rmap;
     char *out;
     BhCache bh;
+    EarthCache earth;
     int cols;
     int rows;
 } Buffers;
@@ -1315,6 +1763,7 @@ static bool alloc_buffers(Buffers *b, int cols, int rows) {
     }
     build_radial_map(b->rmap, cols, rows);
     build_blackhole_cache(&b->bh, cols, rows, 17.0, 0.21);
+    build_earth_cache(&b->earth, cols, rows);
     return true;
 }
 
@@ -1326,6 +1775,7 @@ static void free_buffers(Buffers *b) {
     free(b->rmap);
     free(b->out);
     free_blackhole_cache(&b->bh);
+    free_earth_cache(&b->earth);
     memset(b, 0, sizeof(*b));
 }
 
@@ -1344,12 +1794,12 @@ static int run_benchmark(int frames, int cols, int rows) {
 
     const int total = cols * rows;
     const double dt = 1.0 / 60.0;
-    const char *names[SCENE_COUNT] = {"Jellyfish", "Blue Black Hole", "Twin Koi"};
+    const char *names[SCENE_COUNT] = {"Jellyfish", "Blue Black Hole", "Twin Koi", "Rotating Earth"};
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
            cols, rows, total, frames);
-    printf("  One-time init   : %.2f ms (BH active pixels: %d / %d = %.1f%%)\n",
-           init_ms, b.bh.pixel_count, total, 100.0 * b.bh.pixel_count / total);
+    printf("  One-time init   : %.2f ms (BH: %d px, Earth: %d px)\n",
+           init_ms, b.bh.pixel_count, b.earth.pixel_count);
 
     for (int sc = 0; sc < SCENE_COUNT; sc++) {
         double t_gen = 0.0, t_enc = 0.0;
@@ -1357,7 +1807,7 @@ static int run_benchmark(int frames, int cols, int rows) {
         long long dirty_sum = 0;
         for (int f = 0; f < frames; f++) {
             double t0 = now_monotonic();
-            generate_scene(sc, b.cur, b.lum, &b.bh, cols, rows, f * dt);
+            generate_scene(sc, b.cur, b.lum, &b.bh, &b.earth, cols, rows, f * dt);
             double t1 = now_monotonic();
             int dirty = 0;
             size_t nb = encode_diff(b.cur, b.prev, cols, rows, f == 0, b.out, &dirty);
@@ -1384,8 +1834,8 @@ static int run_benchmark(int frames, int cols, int rows) {
     size_t tr_bytes = 0;
     for (int f = 0; f < tf; f++) {
         double t0 = now_monotonic();
-        generate_scene(SCENE_JELLYFISH, b.cur, b.lum, &b.bh, cols, rows, f * dt);
-        generate_scene(SCENE_BLACKHOLE, b.aux, b.lum, &b.bh, cols, rows, f * dt);
+        generate_scene(SCENE_JELLYFISH, b.cur, b.lum, &b.bh, &b.earth, cols, rows, f * dt);
+        generate_scene(SCENE_BLACKHOLE, b.aux, b.lum, &b.bh, &b.earth, cols, rows, f * dt);
         blend_transition(b.cur, b.cur, b.aux, b.rmap, total, (double)f / (tf - 1));
         size_t nb = encode_diff(b.cur, b.prev, cols, rows, f == 0, b.out, NULL);
         double t1 = now_monotonic();
@@ -1434,6 +1884,7 @@ int main(int argc, char **argv) {
             if (strcmp(s, "jellyfish") == 0) forced_scene = SCENE_JELLYFISH;
             else if (strcmp(s, "blackhole") == 0) forced_scene = SCENE_BLACKHOLE;
             else if (strcmp(s, "koi") == 0) forced_scene = SCENE_KOI;
+            else if (strcmp(s, "earth") == 0) forced_scene = SCENE_EARTH;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             bench_frames = atoi(argv[++i]);
@@ -1517,7 +1968,7 @@ int main(int argc, char **argv) {
         }
 
         if (!in_transition) {
-            generate_scene(cur_scene, b.cur, b.lum, &b.bh, b.cols, b.rows, elapsed);
+            generate_scene(cur_scene, b.cur, b.lum, &b.bh, &b.earth, b.cols, b.rows, elapsed);
             hold_elapsed += dt;
             if (forced_scene < 0 && hold_elapsed >= hold_seconds) {
                 in_transition = true;
@@ -1529,8 +1980,8 @@ int main(int argc, char **argv) {
             double progress = trans_elapsed / transition_seconds;
             if (progress > 1.0) progress = 1.0;
 
-            generate_scene(cur_scene, b.cur, b.lum, &b.bh, b.cols, b.rows, elapsed);
-            generate_scene(next_scene, b.aux, b.lum, &b.bh, b.cols, b.rows, elapsed);
+            generate_scene(cur_scene, b.cur, b.lum, &b.bh, &b.earth, b.cols, b.rows, elapsed);
+            generate_scene(next_scene, b.aux, b.lum, &b.bh, &b.earth, b.cols, b.rows, elapsed);
             blend_transition(b.cur, b.cur, b.aux, b.rmap, b.cols * b.rows, progress);
 
             if (progress >= 1.0) {
