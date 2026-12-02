@@ -15,6 +15,7 @@ import tty
 
 from canvas import AsciiCanvas, RenderParams, THEMES, THEME_ORDER
 from scenes import SCENES, SCENES_BY_ID
+from screensaver import run_screensaver_60fps
 
 
 def _read_keys() -> list[str]:
@@ -239,7 +240,7 @@ def main() -> None:
 
     if args.screensaver:
         scene_ids = [s.strip() for s in args.screensaver_scenes.split(",") if s.strip()]
-        _run_screensaver(scene_ids, cycle_seconds=max(3.0, args.cycle_seconds))
+        run_screensaver_60fps(scene_ids, hold_seconds=max(3.0, args.cycle_seconds))
         return
 
     scene_idx = next(i for i, s in enumerate(SCENES) if s.id == args.scene)
