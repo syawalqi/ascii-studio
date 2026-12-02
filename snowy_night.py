@@ -1,4 +1,15 @@
-"""3D parallax snowy Christmas night pure-ASCII scene with warm yellow lights."""
+"""Widescreen 16:9 pure-ASCII snowy Christmas night wallpaper scene.
+
+Rock-steady camera with 3D depth layers:
+- Starry midnight sky, large crescent moon, and occasional shooting star
+- Distant snow-capped alpine peaks
+- Towering snow-laden pine forest with gentle wind sway (roots stay planted)
+- Large decorated Christmas pine tree with warm yellow twinkling lights & star
+- Big, detailed 3D rustic log cabin with snow roof, icicles, porch fairy lights,
+  big glowing yellow windows, stone chimney, and curling smoke
+- 3D perspective snowfield with winding path and warm golden light pools
+- Multi-depth falling snowflakes catching warm light near windows and lanterns
+"""
 
 from __future__ import annotations
 
@@ -7,226 +18,208 @@ import math
 from canvas import AsciiCanvas, RenderParams
 
 
-# Precomputed deterministic stars: (x_norm, y_norm, phase, brightness)
+# Deterministic stars across the upper sky: (x_norm, y_norm, phase, brightness)
 _STARS = [
     (
         ((i * 131 + 17) % 997) / 997.0,
-        ((i * 73 + 29) % 421) / 997.0,  # Upper ~42% of sky
-        (i * 19) % 100 / 15.0,
+        ((i * 73 + 29) % 419) / 997.0,
+        (i * 19) % 100 / 14.0,
         ((i * 47) % 100) / 100.0,
     )
-    for i in range(68)
+    for i in range(85)
 ]
 
-# Precomputed 3D pine forest: (wx, wz, height_scale, has_lights)
-_FOREST: list[tuple[float, float, float, bool]] = [
-    # Far horizon pines
-    (-11.5, 13.5, 1.05, False),
-    (-8.8, 12.8, 1.25, False),
-    (-6.0, 14.0, 1.10, False),
-    (-3.2, 13.2, 1.20, False),
-    (0.2, 14.5, 1.00, False),
-    (4.5, 13.4, 1.25, False),
-    (7.6, 12.5, 1.15, False),
-    (10.8, 13.8, 1.10, False),
-    # Midground pines
-    (-7.8, 8.8, 1.15, False),
-    (-5.4, 9.6, 1.05, False),
-    (-3.6, 8.4, 0.95, False),
-    (6.2, 9.2, 1.15, False),
-    (8.6, 8.5, 1.25, False),
-    (5.2, 7.2, 0.90, False),
-    # Foreground framing pines (left & right edges for strong 3D parallax!)
-    (-6.0, 4.7, 1.05, False),
-    (6.2, 4.8, 1.05, False),
-    (-4.8, 6.2, 0.90, False),
-    (5.2, 6.3, 0.90, False),
-]
-
-# Hero Christmas tree, cozy cabin, and glowing path lanterns in 3D world space.
-HERO_TREE = (-1.85, 6.1, 1.12)   # (wx, wz, height_scale)
-CABIN_POS = (2.15, 6.4)          # (wx, wz)
-LANTERNS = [
-    (0.55, 4.85),
-    (-3.65, 7.60),
-]
-
-# 3D snowflakes: (base_x, base_y, z, speed, sway_phase)
+# Multi-depth falling snowflakes: (x_norm, y_norm, depth_layer 0=far..2=near, speed, phase)
 _SNOWFLAKES = [
     (
-        (((i * 97 + 13) % 1000) / 1000.0 - 0.5) * 18.0,
-        ((i * 193 + 7) % 1000) / 1000.0 * 9.0,
-        2.2 + ((i * 53 + 11) % 1000) / 1000.0 * 11.5,
-        0.55 + ((i * 31) % 100) / 120.0,
+        ((i * 97 + 13) % 1000) / 1000.0,
+        ((i * 193 + 7) % 1000) / 1000.0,
+        0 if i < 45 else (1 if i < 95 else 2),
+        0.045 + ((i * 31) % 100) / 1800.0,
         ((i * 71) % 628) / 100.0,
     )
-    for i in range(115)
+    for i in range(130)
 ]
 
 _MOON_ART = [
-    "  _.._  ",
-    ".' .-'` ",
-    "|  |    ",
-    "|  |    ",
-    "'. '-._ ",
-    "  `\"\"`  ",
+    "    _..._    ",
+    "  .' .-'``   ",
+    " /  /        ",
+    "|  |         ",
+    "|  |         ",
+    " \\  \\        ",
+    "  '. '-._    ",
+    "    `\"\"\"`    ",
 ]
 
 
-def _draw_pine_3d(
+def _draw_swaying_pine(
     canvas: AsciiCanvas,
-    sx_center: int,
-    sy_base: int,
+    base_x: int,
+    base_y: int,
     tree_h: int,
-    inv_z: float,
-    z: float,
-    decorated: bool,
+    depth: float,
     t: float,
-    near_light: float,
+    sway_phase: float,
+    decorated: bool = False,
+    warm_side: int = 0,  # -1 = warm light on left, +1 = warm light on right, 0 = none
+    sway_amp: float = 1.0,
 ) -> None:
-    """Draw a layered 3D-scaled pine tree with snow tips and optional warm fairy lights."""
-    if tree_h < 3:
+    """Draw a lush layered pine tree whose upper boughs sway gently while the trunk stays fixed."""
+    if tree_h < 4:
         return
 
-    # Depth-based evergreen color (closer = richer green, farther = cool twilight teal).
-    if z < 5.5:
-        col_leaf_bright = 34
-        col_leaf_mid = 28
-        col_leaf_dark = 22
-        col_snow = 255
-        col_trunk = 94
-    elif z < 9.5:
-        col_leaf_bright = 29
-        col_leaf_mid = 23
-        col_leaf_dark = 22
-        col_snow = 195
-        col_trunk = 58
+    inv_z = 1.0 / depth
+
+    # Depth-based color palette (closer = rich evergreen & crisp snow; far = misty twilight blue).
+    if depth <= 3.5:
+        c_bright, c_mid, c_dark = 34, 28, 22
+        c_snow, c_trunk = 255, 94
+    elif depth <= 6.5:
+        c_bright, c_mid, c_dark = 29, 23, 22
+        c_snow, c_trunk = 195, 58
     else:
-        col_leaf_bright = 23
-        col_leaf_mid = 23
-        col_leaf_dark = 17
-        col_snow = 153
-        col_trunk = 236
+        c_bright, c_mid, c_dark = 23, 23, 17
+        c_snow, c_trunk = 153, 236
 
     trunk_h = max(1, tree_h // 6)
-    foliage_h = max(2, tree_h - trunk_h)
-    trunk_w = max(1, tree_h // 10)
+    foliage_h = max(3, tree_h - trunk_h)
+    trunk_w = max(1, tree_h // 9)
 
-    # Trunk
+    # Planted trunk (does not sway).
     for ty in range(trunk_h):
-        y = sy_base - ty
+        y = base_y - ty
         for dx in range(-trunk_w // 2, trunk_w // 2 + 1):
             ch = "|" if dx == 0 else "#"
-            canvas.plot_z(sx_center + dx, y, inv_z - 0.0005, ch, 0.4, col_trunk)
+            canvas.plot_z(base_x + dx, y, inv_z - 0.001, ch, 0.4, c_trunk)
 
-    # Tiered foliage (pine boughs widen in overlapping tiers).
-    top_y = sy_base - tree_h
-    tiers = 4 if tree_h >= 10 else 3
+    top_y = base_y - tree_h
+    tiers = 5 if tree_h >= 14 else (4 if tree_h >= 9 else 3)
+    wind = math.sin(t * 1.15 + sway_phase) + 0.35 * math.sin(t * 2.3 + sway_phase * 1.7)
+
     for row in range(foliage_h):
         y = top_y + row
-        frac = row / max(1, foliage_h - 1)
-        # Sawtooth tier profile so the pine has distinct evergreen boughs.
-        tier_frac = (frac * tiers) % 1.0
-        envelope = 0.14 + 0.86 * frac
-        bough_flare = 0.68 + 0.32 * tier_frac
-        half_w = max(0, int(envelope * bough_flare * tree_h * 0.62))
+        frac_from_top = row / max(1, foliage_h - 1)
+        height_factor = 1.0 - frac_from_top  # 1.0 at tip, 0.0 at base of foliage
+        # Smooth cubic-like bend: tip sways gently, bottom stays anchored!
+        sway_x = int(round(wind * sway_amp * (height_factor ** 1.6) * max(0.8, tree_h * 0.075)))
+
+        tier_frac = (frac_from_top * tiers) % 1.0
+        envelope = 0.12 + 0.88 * frac_from_top
+        bough_flare = 0.66 + 0.34 * tier_frac
+        half_w = max(0, int(envelope * bough_flare * tree_h * 0.54))
+        cx = base_x + sway_x
 
         for dx in range(-half_w, half_w + 1):
-            x = sx_center + dx
-            edge = abs(dx) == half_w
-            inner_edge = abs(dx) == half_w - 1
+            x = cx + dx
+            is_edge = abs(dx) == half_w
+            near_edge = abs(dx) >= half_w - 1
 
             if row == 0:
-                ch = "^"
-                col = col_snow
-            elif edge:
+                ch, col = "^", c_snow
+            elif is_edge:
                 ch = "/" if dx < 0 else ("\\" if dx > 0 else "^")
-                # Snow rests on outer bough tips; warm rim glint near lanterns.
-                col = 229 if (near_light > 0.45 and dx > 0) else col_snow
-            elif tier_frac > 0.82 and abs(dx) % 2 == 0:
-                # Snow-dusted bough overhang
-                ch = "_" if (dx % 3 == 0) else "."
-                col = col_snow
-            else:
-                # Shaded pine needles (right side slightly warmer if near light).
-                pattern = (row * 7 + dx * 13) & 7
-                if pattern == 0:
-                    ch = "^"
-                elif pattern in (1, 2):
-                    ch = "/" if dx < 0 else "\\"
-                elif pattern == 3:
-                    ch = "*" if decorated else ":"
+                if warm_side != 0 and ((dx > 0 and warm_side > 0) or (dx < 0 and warm_side < 0)):
+                    col = 229
                 else:
-                    ch = "#" if z < 7.0 else ";"
+                    col = c_snow
+            elif tier_frac > 0.80 and (dx + row) % 2 == 0:
+                # Heavy snow resting on the overhang of each tier.
+                ch = "_" if (dx % 3 == 0) else "."
+                col = c_snow
+            else:
+                h_pat = (row * 7 + dx * 13) & 7
+                if h_pat == 0:
+                    ch = "^"
+                elif h_pat in (1, 2):
+                    ch = "/" if dx < 0 else "\\"
+                elif h_pat == 3:
+                    ch = ":" if not decorated else "*"
+                else:
+                    ch = "#" if depth < 6.5 else ";"
 
-                if near_light > 0.35 and inner_edge:
+                if warm_side != 0 and near_edge and ((dx > 0 and warm_side > 0) or (dx < 0 and warm_side < 0)):
                     col = 222
                 elif dx < 0:
-                    col = col_leaf_dark if pattern < 4 else col_leaf_mid
+                    col = c_dark if h_pat < 4 else c_mid
                 else:
-                    col = col_leaf_bright if pattern < 4 else col_leaf_mid
+                    col = c_bright if h_pat < 4 else c_mid
 
-            # Twinkling warm-yellow Christmas fairy lights on hero tree!
-            if decorated and row >= 2 and not edge:
-                # Diagonal garland bands
+            # Warm yellow twinkling Christmas fairy lights draped in diagonal garlands.
+            if decorated and row >= 2 and not is_edge:
                 garland = (row + dx // 2) % 4 == 0 and (dx + row * 3) % 3 == 0
                 if garland:
-                    twinkle = math.sin(t * 3.4 + row * 1.7 + dx * 0.9)
-                    if twinkle > 0.15:
-                        ch = "*" if twinkle > 0.72 else "o"
-                        # Predominantly warm yellow/gold lights with rare festive amber/red.
-                        if (row * 5 + dx) % 9 == 0:
-                            col = 203  # Soft festive red
-                        elif twinkle > 0.65:
+                    tw = math.sin(t * 3.0 + row * 1.5 + dx * 0.8)
+                    if tw > 0.1:
+                        ch = "*" if tw > 0.72 else "o"
+                        if (row * 5 + dx) % 11 == 0:
+                            col = 203  # Occasional soft ruby ornament
+                        elif tw > 0.62:
                             col = 228  # Bright warm yellow
                         else:
                             col = 220  # Rich gold
                     else:
                         ch = "+"
-                        col = 178  # Dim warm gold
+                        col = 178  # Soft warm amber
 
             canvas.plot_z(x, y, inv_z, ch, 0.75, col)
 
-    # Radiant golden star atop the hero Christmas tree!
+    # Radiant golden star on top of the Christmas tree (sways with the tip!).
     if decorated:
-        pulse = 0.5 + 0.5 * math.sin(t * 4.2)
-        star_y = top_y - 1
-        canvas.plot_z(sx_center, star_y, inv_z + 0.01, "*", 1.0, 226 if pulse > 0.4 else 220)
-        if pulse > 0.35:
-            canvas.plot_z(sx_center - 1, star_y, inv_z + 0.008, "-", 0.8, 229)
-            canvas.plot_z(sx_center + 1, star_y, inv_z + 0.008, "-", 0.8, 229)
-            canvas.plot_z(sx_center, star_y - 1, inv_z + 0.008, "|", 0.8, 229)
+        tip_sway = int(round(wind * sway_amp * max(0.8, tree_h * 0.075)))
+        sx = base_x + tip_sway
+        sy = top_y - 1
+        pulse = 0.5 + 0.5 * math.sin(t * 3.8)
+        canvas.plot_z(sx, sy, inv_z + 0.02, "*", 1.0, 226 if pulse > 0.4 else 220)
+        if pulse > 0.30:
+            canvas.plot_z(sx - 1, sy, inv_z + 0.015, "-", 0.8, 229)
+            canvas.plot_z(sx + 1, sy, inv_z + 0.015, "-", 0.8, 229)
+            canvas.plot_z(sx, sy - 1, inv_z + 0.015, "|", 0.8, 229)
+            if pulse > 0.70:
+                canvas.plot_z(sx - 2, sy, inv_z + 0.012, ".", 0.5, 222)
+                canvas.plot_z(sx + 2, sy, inv_z + 0.012, ".", 0.5, 222)
 
 
-def _draw_cabin_3d(
+def _draw_big_cabin(
     canvas: AsciiCanvas,
-    sx: int,
-    sy_base: int,
-    scale: float,
-    inv_z: float,
+    center_x: int,
+    base_y: int,
+    w: int,
+    h: int,
     t: float,
-) -> None:
-    """Draw a cozy 3D-angled wooden cabin with snow roof, glowing yellow windows, and smoke."""
-    front_w = max(10, int(15 * scale))
-    side_w = max(4, int(6 * scale))
-    wall_h = max(4, int(5.2 * scale))
-    roof_h = max(3, int(3.8 * scale))
+) -> tuple[int, int]:
+    """Draw a large, detailed 3D rustic log cabin with snow roof, porch lights, and chimney smoke.
 
-    left_x = sx - front_w // 2
+    Returns (cabin_light_x, cabin_light_y) for ground glow alignment.
+    """
+    inv_z = 1.0 / 3.8
+    front_w = max(24, int(w * 0.24))
+    side_w = max(8, int(w * 0.08))
+    wall_h = max(8, int(h * 0.24))
+    roof_h = max(6, int(h * 0.20))
+
+    left_x = center_x - front_w // 2
     front_right = left_x + front_w
     side_right = front_right + side_w
-    eave_y = sy_base - wall_h
+    eave_y = base_y - wall_h
 
-    # Subtle warm fireplace flicker inside the windows.
-    flicker = 0.5 + 0.5 * math.sin(t * 6.5) * math.cos(t * 2.7)
-    win_col_bright = 228 if flicker > 0.45 else 221
-    win_col_mid = 220 if flicker > 0.35 else 214
+    # Warm fireplace flicker inside.
+    flicker = 0.5 + 0.5 * math.sin(t * 5.2) * math.cos(t * 2.1)
+    win_bright = 228 if flicker > 0.45 else 221
+    win_mid = 220 if flicker > 0.35 else 214
+    win_frame = 178
 
-    # 1. Front wall (warm shadowed timber) + glowing windows + door.
-    door_w = max(2, front_w // 5)
+    # 1. Front log wall with large multi-pane glowing windows & cozy door.
+    door_w = max(4, front_w // 6)
+    door_h = max(4, int(wall_h * 0.72))
     door_x0 = left_x + front_w // 2 - door_w // 2
-    win_y0 = eave_y + 1
-    win_y1 = min(sy_base - 1, eave_y + max(2, wall_h // 2 + 1))
+
+    # Two big ground-floor glowing windows flanking the door.
+    win_w = max(5, (front_w - door_w - 8) // 2)
+    win_h = max(3, int(wall_h * 0.52))
+    win_y0 = eave_y + max(1, (wall_h - win_h) // 2)
+    lwin_x0 = left_x + 3
+    rwin_x0 = front_right - 3 - win_w
 
     for row in range(wall_h):
         y = eave_y + row
@@ -234,122 +227,169 @@ def _draw_cabin_3d(
             lx = x - left_x
             if lx in (0, front_w - 1):
                 canvas.plot_z(x, y, inv_z, "|", 0.5, 94)
-            elif door_x0 <= x < door_x0 + door_w and row >= wall_h - max(2, wall_h - 1):
-                ch = "|" if x == door_x0 else ("." if row == wall_h - 2 else "#")
-                canvas.plot_z(x, y, inv_z, ch, 0.5, 130 if row == wall_h - 2 else 58)
-            elif win_y0 <= y < win_y1 and (2 <= lx <= max(3, front_w // 3 - 1) or front_w - max(4, front_w // 3) <= lx <= front_w - 3):
-                # Warm glowing yellow window panes!
-                is_mullion = (y == win_y0 + (win_y1 - win_y0) // 2) or (lx in (3, front_w - 4))
-                ch = "+" if is_mullion else ("#" if flicker > 0.5 else "=")
-                col = 178 if is_mullion else (win_col_bright if (lx + row) % 2 == 0 else win_col_mid)
-                canvas.plot_z(x, y, inv_z + 0.002, ch, 0.95, col)
+            elif door_x0 <= x < door_x0 + door_w and row >= wall_h - door_h:
+                d_row = row - (wall_h - door_h)
+                dlx = x - door_x0
+                if dlx in (0, door_w - 1) or d_row == 0:
+                    canvas.plot_z(x, y, inv_z + 0.001, "|" if dlx in (0, door_w - 1) else "_", 0.5, 130)
+                elif d_row == 1 and 1 <= dlx < door_w - 1:
+                    # Small warm frosted glass pane in the upper door
+                    canvas.plot_z(x, y, inv_z + 0.002, "=", 0.9, win_mid)
+                elif d_row == door_h // 2 and dlx == door_w - 2:
+                    canvas.plot_z(x, y, inv_z + 0.002, "o", 0.8, 220)  # Brass doorknob
+                else:
+                    canvas.plot_z(x, y, inv_z + 0.001, "#" if d_row % 2 == 0 else "|", 0.4, 58)
+            elif win_y0 <= y < win_y0 + win_h and (
+                (lwin_x0 <= x < lwin_x0 + win_w) or (rwin_x0 <= x < rwin_x0 + win_w)
+            ):
+                wx0 = lwin_x0 if x < door_x0 else rwin_x0
+                wlx = x - wx0
+                wly = y - win_y0
+                is_border = wlx in (0, win_w - 1) or wly in (0, win_h - 1)
+                is_cross = (wlx == win_w // 2) or (wly == win_h // 2)
+                if is_border:
+                    ch = "+" if (wlx in (0, win_w - 1) and wly in (0, win_h - 1)) else ("|" if wlx in (0, win_w - 1) else "-")
+                    canvas.plot_z(x, y, inv_z + 0.003, ch, 0.7, win_frame)
+                elif is_cross:
+                    canvas.plot_z(x, y, inv_z + 0.003, "+", 0.7, win_frame)
+                else:
+                    ch = "#" if ((wlx + wly) % 2 == 0 and flicker > 0.45) else "="
+                    col = win_bright if (wlx + wly) % 2 == 0 else win_mid
+                    canvas.plot_z(x, y, inv_z + 0.003, ch, 1.0, col)
             else:
+                # Rustic horizontal timber logs with subtle bevel shading.
                 ch = "=" if row % 2 == 0 else "-"
-                canvas.plot_z(x, y, inv_z, ch, 0.45, 94 if row % 2 == 0 else 58)
+                col = 94 if row % 2 == 0 else 58
+                canvas.plot_z(x, y, inv_z, ch, 0.45, col)
 
-    # 2. Shaded 3D side wall (receding slightly upward for perspective depth).
+    # Cozy porch lantern right beside the door.
+    pl_x = door_x0 + door_w + 1
+    pl_y = eave_y + max(2, wall_h - door_h)
+    canvas.plot_z(pl_x, pl_y, inv_z + 0.004, "*", 1.0, 228 if flicker > 0.4 else 220)
+
+    # 2. Shaded 3D receding right side wall (for genuine 3D cabin volume).
     for dx in range(side_w):
         x = front_right + dx
         lift = dx // 3
         for row in range(wall_h):
             y = eave_y + row - lift
             if dx == side_w - 1:
-                canvas.plot_z(x, y, inv_z - 0.001, "|", 0.35, 58)
-            elif row == 1 and 1 <= dx <= side_w - 2:
-                # Small glowing side window
-                canvas.plot_z(x, y, inv_z - 0.001, "=", 0.85, win_col_mid)
+                canvas.plot_z(x, y, inv_z - 0.002, "|", 0.35, 58)
+            elif (wall_h // 3 <= row < wall_h // 3 + max(2, win_h - 1)) and (2 <= dx <= side_w - 3):
+                # Glowing side window
+                ch = "+" if dx == side_w // 2 else "="
+                col = win_frame if dx == side_w // 2 else win_mid
+                canvas.plot_z(x, y, inv_z - 0.001, ch, 0.85, col)
             else:
-                canvas.plot_z(x, y, inv_z - 0.001, ":" if row % 2 == 0 else ".", 0.3, 58)
+                canvas.plot_z(x, y, inv_z - 0.002, ":" if row % 2 == 0 else ".", 0.3, 58)
 
-    # 3. Snow-piled pitched roof (front gable + 3D receding roof slope).
+    # 3. Steep snow-draped A-frame gable roof + loft attic window + 3D side roof slope.
+    loft_y = eave_y - max(2, roof_h // 3)
     for r in range(roof_h):
         y = eave_y - r
-        inset = int((r / max(1, roof_h - 1)) * (front_w * 0.46))
-        rx0 = left_x - 1 + inset
-        rx1 = front_right + 1 - inset
+        inset = int((r / max(1, roof_h - 1)) * (front_w * 0.47))
+        rx0 = left_x - 2 + inset
+        rx1 = front_right + 2 - inset
         for x in range(rx0, rx1):
             if x == rx0:
-                canvas.plot_z(x, y, inv_z + 0.001, "/", 0.9, 255)
+                canvas.plot_z(x, y, inv_z + 0.003, "/", 0.95, 255)
             elif x == rx1 - 1:
-                canvas.plot_z(x, y, inv_z + 0.001, "\\", 0.9, 255)
+                canvas.plot_z(x, y, inv_z + 0.003, "\\", 0.95, 255)
+            elif r == 0:
+                # Snow-covered overhang eave with warm twinkling Christmas fairy lights!
+                if (x - left_x) % 3 == 0:
+                    tw = math.sin(t * 3.6 + x * 0.9)
+                    ch = "o" if tw > 0.2 else "*"
+                    col = 228 if tw > 0.5 else (220 if tw > -0.2 else 178)
+                    canvas.plot_z(x, y, inv_z + 0.005, ch, 1.0, col)
+                else:
+                    canvas.plot_z(x, y, inv_z + 0.004, "_", 0.85, 255)
+            elif r <= 2 and abs(x - center_x) <= 2 and y == loft_y:
+                # Warm glowing attic loft window in the gable!
+                ch = "+" if x == center_x else "="
+                col = win_frame if x == center_x else win_bright
+                canvas.plot_z(x, y, inv_z + 0.004, ch, 1.0, col)
             else:
-                ch = "~" if r == roof_h - 1 else ("." if (x + r) % 2 == 0 else "*")
-                canvas.plot_z(x, y, inv_z + 0.001, ch, 0.85, 255 if r >= roof_h - 2 else 195)
-        # 3D roof slope extending over the side wall.
-        slope_end = min(side_right + 1, rx1 + side_w - (r // 2))
+                # Thick snow-covered gable planks / snow cap.
+                if r >= roof_h - 2 or abs(x - rx0) <= 2 or abs(x - (rx1 - 1)) <= 2:
+                    ch = "~" if r == roof_h - 1 else ("*" if (x + r) % 3 == 0 else ".")
+                    col = 255 if r >= roof_h - 2 else 195
+                else:
+                    ch = "=" if r % 2 == 0 else "-"
+                    col = 94 if r % 2 == 0 else 58
+                canvas.plot_z(x, y, inv_z + 0.002, ch, 0.7, col)
+
+        # 3D side roof slope blanketed in snow.
+        slope_end = min(side_right + 2, rx1 + side_w - (r // 2))
         for x in range(rx1, slope_end):
-            ch = "\\" if x == slope_end - 1 else ("_" if r == 0 else ".")
-            canvas.plot_z(x, y - (x - rx1) // 3, inv_z, ch, 0.75, 195 if r > 0 else 153)
+            sy = y - (x - rx1) // 3
+            ch = "\\" if x == slope_end - 1 else ("~" if r == roof_h - 1 else ("." if (x + r) % 2 == 0 else "*"))
+            col = 255 if r >= roof_h - 2 else (195 if r > 0 else 153)
+            canvas.plot_z(x, sy, inv_z + 0.001, ch, 0.8, col)
 
-    # 4. Chimney + curling animated smoke puffs rising into the night sky.
-    chim_x = front_right - max(2, front_w // 4)
-    chim_y = eave_y - roof_h
-    for cy_off in range(2):
-        canvas.plot_z(chim_x, chim_y + cy_off, inv_z + 0.002, "|", 0.5, 95)
-        canvas.plot_z(chim_x + 1, chim_y + cy_off, inv_z + 0.002, "|", 0.5, 59)
+    # Subtle icicles hanging below the front eave.
+    for x in range(left_x - 1, front_right + 1, 5):
+        canvas.plot_z(x, eave_y + 1, inv_z + 0.004, "'", 0.7, 195)
 
-    for puff in range(7):
-        age = (t * 0.65 + puff * 0.24) % 1.68
-        py = int(chim_y - 1 - age * 4.2)
-        px = int(chim_x + math.sin(t * 1.4 + puff * 1.3) * (0.8 + age * 1.2) + age * 1.1)
+    # 4. Tall stone chimney + lazy curling smoke drifting into the winter sky!
+    chim_x = front_right - max(3, front_w // 5)
+    chim_top = eave_y - roof_h - 1
+    for cy_off in range(3):
+        canvas.plot_z(chim_x, chim_top + cy_off, inv_z + 0.004, "[", 0.5, 244)
+        canvas.plot_z(chim_x + 1, chim_top + cy_off, inv_z + 0.004, "#", 0.5, 240)
+        canvas.plot_z(chim_x + 2, chim_top + cy_off, inv_z + 0.004, "]", 0.5, 238)
+
+    for puff in range(9):
+        age = (t * 0.55 + puff * 0.22) % 1.98
+        py = int(chim_top - 1 - age * 4.5)
+        px = int(chim_x + 1 + math.sin(t * 1.1 + puff * 1.2) * (0.9 + age * 1.3) + age * 1.6)
         if age < 0.45:
-            ch, col = "(", 250
+            ch, col = "(", 252
         elif age < 0.95:
-            ch, col = "~", 245
-        elif age < 1.35:
-            ch, col = ")", 240
+            ch, col = "~", 247
+        elif age < 1.45:
+            ch, col = ")", 242
         else:
-            ch, col = ".", 237
-        canvas.plot_z(px, py, inv_z - 0.002, ch, 0.4, col)
+            ch, col = ".", 238
+        canvas.plot_z(px, py, inv_z - 0.005, ch, 0.4, col)
+
+    return (center_x, base_y)
 
 
-def _draw_lantern_3d(
-    canvas: AsciiCanvas,
-    sx: int,
-    sy_base: int,
-    post_h: int,
-    inv_z: float,
-    t: float,
-) -> None:
-    """Draw a vintage snowy lamp post with a warm glowing yellow lantern."""
-    post_h = max(3, post_h)
+def _draw_lantern(canvas: AsciiCanvas, sx: int, base_y: int, post_h: int, depth: float, t: float) -> None:
+    """Draw a vintage snowy streetlamp with a warm glowing yellow lantern."""
+    inv_z = 1.0 / depth
+    post_h = max(4, post_h)
     for row in range(post_h):
-        canvas.plot_z(sx, sy_base - row, inv_z, "|", 0.4, 240)
-    top_y = sy_base - post_h
-    pulse = 0.5 + 0.5 * math.sin(t * 4.8 + sx)
-    canvas.plot_z(sx, top_y - 1, inv_z + 0.003, "^", 0.7, 255)
-    canvas.plot_z(sx, top_y, inv_z + 0.004, "O" if pulse > 0.4 else "*", 1.0, 228 if pulse > 0.5 else 220)
-    canvas.plot_z(sx - 1, top_y, inv_z + 0.003, "(", 0.8, 221)
-    canvas.plot_z(sx + 1, top_y, inv_z + 0.003, ")", 0.8, 221)
-    # Soft warm glow halo around the lantern.
+        canvas.plot_z(sx, base_y - row, inv_z, "|", 0.4, 240)
+    canvas.plot_z(sx - 1, base_y, inv_z, "_", 0.4, 240)
+    canvas.plot_z(sx + 1, base_y, inv_z, "_", 0.4, 240)
+    top_y = base_y - post_h
+    pulse = 0.5 + 0.5 * math.sin(t * 4.2 + sx)
+    canvas.plot_z(sx, top_y - 1, inv_z + 0.004, "^", 0.8, 255)
+    canvas.plot_z(sx, top_y, inv_z + 0.005, "O" if pulse > 0.35 else "*", 1.0, 228 if pulse > 0.5 else 220)
+    canvas.plot_z(sx - 1, top_y, inv_z + 0.004, "(", 0.85, 221)
+    canvas.plot_z(sx + 1, top_y, inv_z + 0.004, ")", 0.85, 221)
     if pulse > 0.25:
-        canvas.plot_z(sx - 2, top_y, inv_z + 0.001, ".", 0.5, 179)
-        canvas.plot_z(sx + 2, top_y, inv_z + 0.001, ".", 0.5, 179)
-        canvas.plot_z(sx, top_y + 1, inv_z + 0.002, ":", 0.6, 221)
+        canvas.plot_z(sx - 2, top_y, inv_z + 0.002, ".", 0.5, 179)
+        canvas.plot_z(sx + 2, top_y, inv_z + 0.002, ".", 0.5, 179)
+        canvas.plot_z(sx, top_y + 1, inv_z + 0.003, ":", 0.6, 221)
 
 
 def render_snowy_night(canvas: AsciiCanvas, params: RenderParams) -> None:
-    """Render a 3D parallax snowy Christmas night with pine trees, cabin, warm lights, and snow."""
+    """Render a full-screen 16:9 snowy Christmas night wallpaper with swaying pines & warm lights."""
     w, h = canvas.width, canvas.height
-    t = params.time
-    cx = w * 0.5
+    t = params.time if params.auto_spin else 0.4
+    horizon_y = int(h * 0.48)
 
-    # Gentle 3D camera sway (plus manual WASD tilt).
-    cam_x = (math.sin(t * 0.26) * 0.95 if params.auto_spin else 0.0) + params.rot_y * 2.2
-    cam_y = 1.65 - params.rot_x * 0.7
-    horizon_y = int(max(4, min(h - 6, h * 0.44 + params.rot_x * 3.5)))
-    focal_x = w * 0.58
-    focal_y = h * 0.78
-
-    # 1. Night sky: twinkling stars, crescent moon, occasional shooting star.
-    star_parallax = int(-cam_x * 1.4)
+    # 1. Midnight sky: twinkling stars, large crescent moon (upper-left), occasional shooting star.
     for sx_n, sy_n, phase, bright in _STARS:
-        sx = (int(sx_n * w) + star_parallax) % w
+        sx = int(sx_n * w)
         sy = int(sy_n * h)
         if sy >= horizon_y:
             continue
-        tw = 0.5 + 0.5 * math.sin(t * 2.3 + phase)
-        if tw > 0.86 and bright > 0.5:
+        tw = 0.5 + 0.5 * math.sin(t * 2.1 + phase)
+        if tw > 0.86 and bright > 0.45:
             ch, col = "*", 231
         elif tw > 0.58:
             ch, col = "+", 189
@@ -357,167 +397,186 @@ def render_snowy_night(canvas: AsciiCanvas, params: RenderParams) -> None:
             ch, col = ".", 103
         canvas.plot_z(sx, sy, 0.001, ch, 0.4 + 0.5 * tw, col)
 
-    # Crescent moon in upper-right sky with soft pale halo.
-    moon_x = int(w * 0.78 - cam_x * 1.8)
-    moon_y = max(1, int(h * 0.07))
+    # Large glowing crescent moon in upper-left sky (balances cabin on the right).
+    moon_x = max(3, int(w * 0.13))
+    moon_y = max(1, int(h * 0.06))
     for r, line in enumerate(_MOON_ART):
         for c, ch in enumerate(line):
             if ch != " ":
-                canvas.plot_z(moon_x + c, moon_y + r, 0.002, ch, 0.95, 229 if r < 4 else 222)
+                canvas.plot_z(moon_x + c, moon_y + r, 0.002, ch, 0.95, 229 if r < 5 else 222)
 
-    # Occasional quiet shooting star every ~13 seconds.
-    shoot_cycle = t % 13.0
-    if shoot_cycle < 0.75:
-        p = shoot_cycle / 0.75
-        ssx = int(w * (0.18 + p * 0.34))
-        ssy = int(h * (0.08 + p * 0.14))
+    # Occasional quiet shooting star every ~14 seconds.
+    shoot_cycle = t % 14.0
+    if shoot_cycle < 0.70:
+        p = shoot_cycle / 0.70
+        ssx = int(w * (0.42 + p * 0.28))
+        ssy = int(h * (0.06 + p * 0.12))
         canvas.plot_z(ssx, ssy, 0.003, "*", 1.0, 231)
-        canvas.plot_z(ssx - 1, ssy - 1 if p > 0.2 else ssy, 0.003, "-", 0.7, 195)
+        canvas.plot_z(ssx - 1, ssy, 0.003, "-", 0.7, 195)
         canvas.plot_z(ssx - 2, ssy - 1, 0.003, ".", 0.4, 153)
 
-    # 2. Distant snow-capped mountains (slow parallax for deep horizon).
-    mtn_shift = cam_x * 3.0
+    # 2. Distant snow-capped alpine mountains along the horizon.
     for x in range(w):
-        wx = (x + mtn_shift) * 0.085
+        wx = x * 0.065
         ridge = (
-            math.sin(wx) * 2.6
-            + math.sin(wx * 2.1 + 1.3) * 1.7
-            + math.cos(wx * 0.55 - 0.8) * 1.4
+            math.sin(wx) * 3.0
+            + math.sin(wx * 2.2 + 1.1) * 2.0
+            + math.cos(wx * 0.45 - 0.7) * 1.6
         )
-        peak_h = max(1, int(ridge + h * 0.14))
+        peak_h = max(2, int(ridge + h * 0.17))
         peak_y = max(2, horizon_y - peak_h)
         for y in range(peak_y, horizon_y):
-            depth_from_top = y - peak_y
-            if depth_from_top == 0:
+            d_top = y - peak_y
+            if d_top == 0:
                 ch, col = "^", 252
-            elif depth_from_top <= 2:
+            elif d_top <= 2:
                 ch = "/" if ((x + y) % 2 == 0) else "\\"
-                col = 189 if depth_from_top == 1 else 153
+                col = 189 if d_top == 1 else 153
             else:
                 ch = ":" if ((x + y * 3) % 5 == 0) else "."
-                col = 60 if depth_from_top < 5 else 24
+                col = 60 if d_top < 6 else 24
             canvas.plot_z(x, y, 0.015, ch, 0.45, col)
 
-    # Warm light sources on the 3D snowfield: (wx, wz, radius, intensity)
-    lights = [
-        (HERO_TREE[0], HERO_TREE[1], 3.3, 1.0 + 0.12 * math.sin(t * 3.5)),
-        (CABIN_POS[0] - 0.3, CABIN_POS[1] - 0.4, 3.2, 0.95 + 0.10 * math.sin(t * 6.0)),
-        (LANTERNS[0][0], LANTERNS[0][1], 2.7, 1.05 + 0.08 * math.sin(t * 4.8)),
-        (LANTERNS[1][0], LANTERNS[1][1], 2.4, 0.85 + 0.08 * math.sin(t * 4.2 + 1.0)),
+    # Key hero anchor coordinates (scaled proportionally to fill any widescreen terminal!).
+    cabin_x = int(w * 0.68)
+    cabin_base_y = int(h * 0.74)
+    hero_tree_x = int(w * 0.29)
+    hero_tree_y = int(h * 0.79)
+    hero_tree_h = max(12, int(h * 0.54))
+    lantern_x = int(w * 0.47)
+    lantern_y = int(h * 0.80)
+    lantern_h = max(5, int(h * 0.20))
+
+    # Screen-space warm light pools on the snowfield: (lx, ly, rad_x, rad_y, strength)
+    flicker = 0.08 * math.sin(t * 5.0)
+    light_pools = [
+        (cabin_x, cabin_base_y + 1, w * 0.18, h * 0.17, 1.15 + flicker),
+        (hero_tree_x, hero_tree_y + 1, w * 0.14, h * 0.14, 0.95 + 0.08 * math.sin(t * 3.2)),
+        (lantern_x, lantern_y + 1, w * 0.11, h * 0.12, 1.05 + 0.06 * math.sin(t * 4.2)),
     ]
 
-    # 3. True 3D perspective snowfield with winding path + warm yellow light pools!
+    # 3. 3D perspective snowfield with winding footpath & warm golden light pools!
     for y in range(horizon_y, h):
-        dy = max(0.6, y - horizon_y + 0.5)
-        wz = (cam_y * focal_y) / dy
-        if wz > 24.0:
-            continue
-        inv_z = 1.0 / wz
+        depth_frac = (y - horizon_y) / max(1, h - horizon_y - 1)  # 0 at horizon, 1 at bottom
+        # Winding snow path from foreground bottom-center toward cabin door.
+        path_cx = w * (0.46 + 0.18 * (1.0 - depth_frac)) + math.sin(depth_frac * 3.2) * (w * 0.04)
+        path_half = 1.5 + depth_frac * (w * 0.055)
+
         for x in range(w):
-            wx = cam_x + ((x - cx) * wz) / focal_x
+            on_path = abs(x - path_cx) < path_half
 
-            # Winding snow footpath leading from foreground toward the cabin/tree clearing.
-            path_center = math.sin(wz * 0.36 - 0.5) * 1.15 + 0.15
-            on_path = abs(wx - path_center) < (0.55 + wz * 0.03)
-
-            # Accumulate warm yellow light from nearby lamps, cabin, and Christmas tree.
             warmth = 0.0
-            for lx, lz, lrad, lint in lights:
-                d_sq = (wx - lx) ** 2 + (wz - lz) ** 2
-                if d_sq < lrad * lrad:
-                    falloff = 1.0 - math.sqrt(d_sq) / lrad
-                    warmth += (falloff * falloff) * lint
+            for lx, ly, rx, ry, strength in light_pools:
+                dx_n = (x - lx) / max(1.0, rx)
+                dy_n = (y - ly) / max(1.0, ry)
+                d_sq = dx_n * dx_n + dy_n * dy_n
+                if d_sq < 1.0:
+                    falloff = 1.0 - math.sqrt(d_sq)
+                    warmth += (falloff * falloff) * strength
 
-            # Subtle snowdrift sparkle texture.
-            sparkle = ((int(wx * 4.0) * 17 + int(wz * 4.0) * 31) & 31)
-            if warmth > 0.55:
-                ch = "*" if sparkle < 2 else ("+" if on_path else ":")
-                col = 228 if warmth > 0.85 else 221
-            elif warmth > 0.22:
-                ch = ":" if on_path else ("." if sparkle < 22 else ",")
-                col = 179 if warmth > 0.36 else 137
+            pat = ((x * 17 + y * 31) & 31)
+            if warmth > 0.45:
+                ch = "*" if pat < 2 else ("+" if on_path else ":")
+                col = 228 if warmth > 0.78 else 221
+            elif warmth > 0.18:
+                ch = ":" if on_path else ("." if pat < 22 else ",")
+                col = 179 if warmth > 0.30 else 137
             elif on_path:
-                ch = "-" if sparkle % 6 == 0 else "."
-                col = 103 if wz > 7.0 else 146
+                ch = "-" if pat % 6 == 0 else "."
+                col = 146 if depth_frac > 0.45 else 103
             else:
-                if wz < 4.8:
-                    ch = "*" if sparkle == 0 else ("," if sparkle < 11 else ".")
-                    col = 255 if sparkle == 0 else 189
-                elif wz < 9.5:
-                    ch = "." if sparkle < 24 else ","
-                    col = 153 if sparkle > 24 else 103
+                if depth_frac > 0.60:
+                    ch = "*" if pat == 0 else ("," if pat < 10 else ".")
+                    col = 255 if pat == 0 else 189
+                elif depth_frac > 0.25:
+                    ch = "." if pat < 24 else ","
+                    col = 153 if pat > 23 else 103
                 else:
                     ch = "."
                     col = 60
 
-            canvas.plot_z(x, y, inv_z * 0.5, ch, 0.5, col)
+            canvas.plot_z(x, y, 0.03 + depth_frac * 0.05, ch, 0.5, col)
 
-    # Helper to project a 3D ground position (wx, wz) onto screen (sx, sy_base, inv_z).
-    def project_ground(wx: float, wz: float) -> tuple[int, int, float]:
-        inv_z = 1.0 / wz
-        sx = int(cx + ((wx - cam_x) * focal_x) * inv_z)
-        sy = int(horizon_y + (cam_y * focal_y) * inv_z)
-        return (sx, sy, inv_z)
-
-    # 4. Layered 3D Pine Forest.
-    for tx, tz, h_scale, _ in _FOREST:
-        sx, sy, inv_z = project_ground(tx, tz)
-        if sx < -18 or sx > w + 18:
-            continue
-        tree_h = int((2.7 * h_scale * focal_y) * inv_z)
-        # Check if tree catches warm light from a nearby lantern/tree.
-        near_l = max(
-            (max(0.0, 1.0 - math.hypot(tx - lx, tz - lz) / (lrad * 1.25)) for lx, lz, lrad, _ in lights),
-            default=0.0,
-        )
-        _draw_pine_3d(canvas, sx, sy, tree_h, inv_z, tz, False, t, near_l)
-
-    # 5. Hero Decorated 3D Christmas Tree.
-    htx, htz, hts = HERO_TREE
-    sx, sy, inv_z = project_ground(htx, htz)
-    hero_h = int((3.1 * hts * focal_y) * inv_z)
-    _draw_pine_3d(canvas, sx, sy, hero_h, inv_z, htz, True, t, 0.8)
-
-    # 6. Cozy 3D Cabin with glowing yellow windows and chimney smoke.
-    cbx, cbz = CABIN_POS
-    sx, sy, inv_z = project_ground(cbx, cbz)
-    cabin_scale = (focal_y * inv_z) / 9.5
-    _draw_cabin_3d(canvas, sx, sy, cabin_scale, inv_z, t)
-
-    # 7. Vintage Path Lanterns.
-    for lx, lz in LANTERNS:
-        sx, sy, inv_z = project_ground(lx, lz)
-        post_h = int((1.55 * focal_y) * inv_z)
-        _draw_lantern_3d(canvas, sx, sy, post_h, inv_z, t)
-
-    # 8. True 3D Falling Snowflakes with breeze & warm lantern catch-light!
-    for bx, by, sz, spd, phase in _SNOWFLAKES:
-        # Wrap vertically from sky down to ground.
-        wy = ((by + t * spd) % 8.5) - 4.2
-        wx = bx + math.sin(t * 0.9 + phase) * 0.65 - t * 0.18
-        # Wrap horizontally around camera.
-        rel_x = ((wx - cam_x + 9.0) % 18.0) - 9.0
-        inv_z = 1.0 / sz
-        sx = int(cx + (rel_x * focal_x) * inv_z)
-        sy = int(horizon_y + ((wy + cam_y) * focal_y) * inv_z)
-        if not (0 <= sx < w and 0 <= sy < h):
-            continue
-
-        # Check if flake passes through a warm golden light zone!
-        world_x = cam_x + rel_x
-        warm_flake = any(
-            (world_x - lx) ** 2 + (sz - lz) ** 2 < (lrad * 0.85) ** 2
-            for lx, lz, lrad, _ in lights
+    # 4. Distant misty background pine ridge (subtle sway).
+    bg_pines = [
+        (0.05, 0.56, 0.24, 8.5, 0.2),
+        (0.14, 0.55, 0.22, 9.0, 1.1),
+        (0.22, 0.54, 0.20, 9.5, 2.0),
+        (0.39, 0.55, 0.23, 8.8, 0.7),
+        (0.47, 0.54, 0.19, 9.5, 2.6),
+        (0.55, 0.55, 0.21, 9.0, 1.5),
+        (0.84, 0.56, 0.24, 8.5, 0.4),
+        (0.93, 0.57, 0.25, 8.2, 1.9),
+    ]
+    for xn, yn, hn, depth, ph in bg_pines:
+        _draw_swaying_pine(
+            canvas, int(w * xn), int(h * yn), max(5, int(h * hn)),
+            depth=depth, t=t, sway_phase=ph, sway_amp=0.55,
         )
 
-        if sz < 4.2:
+    # 5. Midground snow-laden pines framing the clearing.
+    mid_pines = [
+        (0.11, 0.70, 0.36, 5.2, 0.5, 1),
+        (0.41, 0.67, 0.30, 5.8, 1.8, -1),
+        (0.89, 0.71, 0.38, 5.0, 2.4, -1),
+    ]
+    for xn, yn, hn, depth, ph, wside in mid_pines:
+        _draw_swaying_pine(
+            canvas, int(w * xn), int(h * yn), max(8, int(h * hn)),
+            depth=depth, t=t, sway_phase=ph, warm_side=wside, sway_amp=0.95,
+        )
+
+    # 6. Big Rustic 3D Log Cabin (right-of-center focal point!).
+    _draw_big_cabin(canvas, cabin_x, cabin_base_y, w, h, t)
+
+    # 7. Towering Decorated Christmas Pine Tree (left-of-center hero!).
+    _draw_swaying_pine(
+        canvas, hero_tree_x, hero_tree_y, hero_tree_h,
+        depth=3.2, t=t, sway_phase=0.9, decorated=True, warm_side=1, sway_amp=0.85,
+    )
+
+    # 8. Vintage glowing path lantern.
+    _draw_lantern(canvas, lantern_x, lantern_y, lantern_h, depth=3.0, t=t)
+
+    # 9. Tall foreground framing pines on far left & right edges (strong depth & gentle wind sway).
+    _draw_swaying_pine(
+        canvas, int(w * 0.03), int(h * 0.95), max(12, int(h * 0.64)),
+        depth=2.2, t=t, sway_phase=0.0, warm_side=1, sway_amp=1.25,
+    )
+    _draw_swaying_pine(
+        canvas, int(w * 0.97), int(h * 0.94), max(12, int(h * 0.62)),
+        depth=2.2, t=t, sway_phase=1.6, warm_side=-1, sway_amp=1.25,
+    )
+
+    # 10. Multi-depth falling snowflakes drifting in the winter breeze.
+    for xn, yn, layer, spd, phase in _SNOWFLAKES:
+        speed_mul = 0.55 if layer == 0 else (1.0 if layer == 1 else 1.55)
+        y_f = (yn + t * spd * speed_mul) % 1.0
+        drift = math.sin(t * 0.85 + phase) * (0.012 + layer * 0.008) + t * 0.012 * speed_mul
+        x_f = (xn + drift) % 1.0
+        sx = int(x_f * w)
+        sy = int(y_f * h)
+
+        # Check if flake floats through warm yellow glow near cabin, tree, or lantern!
+        warm_flake = False
+        for lx, ly, rx, ry, _ in light_pools:
+            dx_n = (sx - lx) / max(1.0, rx * 1.15)
+            dy_n = (sy - (ly - h * 0.14)) / max(1.0, ry * 1.6)
+            if dx_n * dx_n + dy_n * dy_n < 1.0:
+                warm_flake = True
+                break
+
+        if layer == 2:
             ch = "*"
             col = 229 if warm_flake else 231
-        elif sz < 8.5:
+            z_inv = 0.95  # Foreground snow floats in front of everything!
+        elif layer == 1:
             ch = "+" if (int(phase * 10) % 2 == 0) else ","
             col = 222 if warm_flake else 195
+            z_inv = 0.24  # Midground snow drifts between foreground & background trees!
         else:
             ch = "."
             col = 186 if warm_flake else 153
+            z_inv = 0.09  # Far snow drifts behind the midground pines!
 
-        canvas.plot_z(sx, sy, inv_z + 0.005, ch, 0.9, col)
+        canvas.plot_z(sx, sy, z_inv, ch, 0.9, col)
