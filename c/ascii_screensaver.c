@@ -117,6 +117,13 @@ static const RGB KOI_RIPPLE_STOPS[6] = {
     {196, 242, 255},
 };
 
+static RGB CYAN_LUT[256];
+static RGB VIOLET_LUT[256];
+static RGB KOI_GOLD_LUT[256];
+static RGB KOI_RUBY_LUT[256];
+static RGB KOI_RIPPLE_LUT[256];
+static bool g_luts_ready = false;
+
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_resized = 0;
 
@@ -148,6 +155,36 @@ static inline RGB sample_stops(const RGB *stops, int count, double u) {
     return lerp_rgb(stops[idx], stops[idx + 1], s - (double)idx);
 }
 
+static void init_palettes(void) {
+    if (g_luts_ready) return;
+    for (int i = 0; i < 256; i++) {
+        double u = (double)i / 255.0;
+        CYAN_LUT[i]       = sample_stops(CYAN_STOPS, 6, u);
+        VIOLET_LUT[i]     = sample_stops(VIOLET_STOPS, 6, u);
+        KOI_GOLD_LUT[i]   = sample_stops(KOI_GOLD_STOPS, 6, u);
+        KOI_RUBY_LUT[i]   = sample_stops(KOI_RUBY_STOPS, 6, u);
+        KOI_RIPPLE_LUT[i] = sample_stops(KOI_RIPPLE_STOPS, 6, u);
+    }
+    g_luts_ready = true;
+}
+
+static inline RGB lut_lookup(const RGB lut[256], float u) {
+    int idx = (int)(u * 255.0f);
+    if (idx < 0) idx = 0;
+    if (idx > 255) idx = 255;
+    return lut[idx];
+}
+
+static inline RGB lerp_rgb_f(RGB a, RGB b, float t) {
+    if (t <= 0.0f) return a;
+    if (t >= 1.0f) return b;
+    RGB out;
+    out.r = (uint8_t)(a.r + (b.r - a.r) * t);
+    out.g = (uint8_t)(a.g + (b.g - a.g) * t);
+    out.b = (uint8_t)(a.b + (b.b - a.b) * t);
+    return out;
+}
+
 static inline void plot_max(Cell *cells, float *lum_buf, int cols, int rows,
                             int c, int r, char ch, RGB rgb, float lum) {
     if ((unsigned)c < (unsigned)cols && (unsigned)r < (unsigned)rows) {
@@ -163,13 +200,11 @@ static inline void plot_max(Cell *cells, float *lum_buf, int cols, int rows,
 }
 
 static inline void clear_grid(Cell *cells, float *lum_buf, int total) {
+    const Cell empty = {' ', 0, 0, 0};
     for (int i = 0; i < total; i++) {
-        cells[i].ch = ' ';
-        cells[i].r = 0;
-        cells[i].g = 0;
-        cells[i].b = 0;
-        lum_buf[i] = 0.0f;
+        cells[i] = empty;
     }
+    memset(lum_buf, 0, (size_t)total * sizeof(float));
 }
 
 /* ============================================================================
@@ -301,97 +336,106 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
                 if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
                 char ch = JF_RAMP[r_idx];
 
-                RGB c_vio = sample_stops(VIOLET_STOPS, 6, lum);
-                RGB c_cya = sample_stops(CYAN_STOPS, 6, lum);
-                double mix = frac * 0.85 + fabs(u_w) * 0.25;
-                if (mix > 1.0) mix = 1.0;
-                RGB col = lerp_rgb(c_vio, c_cya, mix);
+                RGB c_vio = lut_lookup(VIOLET_LUT, (float)lum);
+                RGB c_cya = lut_lookup(CYAN_LUT, (float)lum);
+                float mix = (float)(frac * 0.85 + fabs(u_w) * 0.25);
+                RGB col = lerp_rgb_f(c_vio, c_cya, mix);
                 plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)lum);
             }
         }
     }
 
-    /* 4. Translucent 3D bioluminescent umbrella bell. */
-    const double inv_aspect = 1.0 / aspect;
-    const double inv_bell_rx = 1.0 / bell_rx;
-    const double inv_bell_ry = 1.0 / bell_ry;
-    const double min_ly = -bell_ry * 1.06;
-    const double max_lx = bell_rx * 1.08;
+    /* 4. Translucent 3D bioluminescent umbrella bell (tight bounding box!). */
+    const float f_cx = (float)cx, f_cy = (float)cy;
+    const float inv_aspect = (float)(1.0 / aspect);
+    const float f_inv_r = (float)inv_r;
+    const float f_cos_t = (float)cos_t, f_sin_t = (float)sin_t;
+    const float inv_bell_rx = (float)(1.0 / bell_rx);
+    const float inv_bell_ry = (float)(1.0 / bell_ry);
+    const float min_ly = (float)(-bell_ry * 1.06);
+    const float max_lx = (float)(bell_rx * 1.08);
 
-    for (int row = 0; row < rows; row++) {
-        double dy = (row + 0.5) - cy;
+    int r_pad = (int)(bell_r * 1.30) + 2;
+    int c_pad = (int)(bell_r * aspect * 1.30) + 2;
+    int row_min = (int)cy - r_pad; if (row_min < 0) row_min = 0;
+    int row_max = (int)cy + r_pad; if (row_max > rows) row_max = rows;
+    int col_min = (int)cx - c_pad; if (col_min < 0) col_min = 0;
+    int col_max = (int)cx + c_pad; if (col_max > cols) col_max = cols;
+
+    for (int row = row_min; row < row_max; row++) {
+        float dy = ((float)row + 0.5f) - f_cy;
         int row_off = row * cols;
-        for (int col = 0; col < cols; col++) {
-            double dx = ((col + 0.5) - cx) * inv_aspect;
-            double lx = (dx * cos_t + dy * sin_t) * inv_r;
-            double ly = (-dx * sin_t + dy * cos_t) * inv_r;
+        for (int col = col_min; col < col_max; col++) {
+            float dx = (((float)col + 0.5f) - f_cx) * inv_aspect;
+            float lx = (dx * f_cos_t + dy * f_sin_t) * f_inv_r;
+            float ly = (-dx * f_sin_t + dy * f_cos_t) * f_inv_r;
 
-            if (ly < min_ly || ly > 0.28 || fabs(lx) > max_lx) continue;
+            if (ly < min_ly || ly > 0.28f || fabsf(lx) > max_lx) continue;
 
-            double nx = lx * inv_bell_rx;
-            double edge_taper = 1.0 - nx * nx;
-            if (edge_taper < 0.0) edge_taper = 0.0;
-            double rim_y = 0.08 + 0.065 * cos(lx * 9.5) * edge_taper;
+            float nx = lx * inv_bell_rx;
+            float edge_taper = 1.0f - nx * nx;
+            if (edge_taper < 0.0f) edge_taper = 0.0f;
+            float rim_y = 0.08f + 0.065f * cosf(lx * 9.5f) * edge_taper;
             if (ly > rim_y) continue;
 
-            double ny = ly * inv_bell_ry;
-            double dome_d = sqrt(nx * nx + (ny < 0.0 ? ny * ny : 0.0));
-            if (dome_d > 1.0) continue;
+            float ny = ly * inv_bell_ry;
+            float dome_d = sqrtf(nx * nx + (ny < 0.0f ? ny * ny : 0.0f));
+            if (dome_d > 1.0f) continue;
 
-            double z_sq = 1.0 - dome_d * dome_d;
-            double z_surf = z_sq > 0.0 ? sqrt(z_sq) : 0.0;
-            double fresnel = pow(1.0 - z_surf, 1.45);
+            float z_sq = 1.0f - dome_d * dome_d;
+            float z_surf = z_sq > 0.0f ? sqrtf(z_sq) : 0.0f;
+            float fresnel = powf(1.0f - z_surf, 1.45f);
 
-            double rim_dist = fabs(ly - rim_y);
-            double rim_glow = exp(-(rim_dist * 14.0) * (rim_dist * 14.0)) * 0.92;
+            float rim_dist = fabsf(ly - rim_y);
+            float rim_glow = expf(-(rim_dist * 14.0f) * (rim_dist * 14.0f)) * 0.92f;
 
-            double rib_den = -ny + 0.35;
-            if (rib_den < 0.08) rib_den = 0.08;
-            double rib_ang = atan2(nx, rib_den);
-            double rib_c = 0.5 + 0.5 * cos(rib_ang * 14.0);
-            double ribs = (rib_c * rib_c * rib_c) * (0.28 + 0.45 * (1.0 - dome_d));
+            float rib_den = -ny + 0.35f;
+            if (rib_den < 0.08f) rib_den = 0.08f;
+            float rib_ang = atan2f(nx, rib_den);
+            float rib_c = 0.5f + 0.5f * cosf(rib_ang * 14.0f);
+            float ribs = (rib_c * rib_c * rib_c) * (0.28f + 0.45f * (1.0f - dome_d));
 
-            double cx_core = nx * 1.45;
-            double cy_core = (ny + 0.22) * 1.8;
-            double core_d2 = cx_core * cx_core + cy_core * cy_core;
-            double core_glow = exp(-core_d2 * 2.8) * 0.82;
+            float cx_core = nx * 1.45f;
+            float cy_core = (ny + 0.22f) * 1.8f;
+            float core_d2 = cx_core * cx_core + cy_core * cy_core;
+            float core_glow = expf(-core_d2 * 2.8f) * 0.82f;
 
-            double lum = fresnel * 0.95;
+            float lum = fresnel * 0.95f;
             if (rim_glow > lum) lum = rim_glow;
-            if (ribs + 0.18 > lum) lum = ribs + 0.18;
+            if (ribs + 0.18f > lum) lum = ribs + 0.18f;
             if (core_glow > lum) lum = core_glow;
-            if (lum > 1.0) lum = 1.0;
-            if (lum < 0.12) continue;
+            if (lum > 1.0f) lum = 1.0f;
+            if (lum < 0.12f) continue;
 
             char ch;
-            if (dome_d > 0.90 && ny < 0.05) {
-                double tang = atan2(dx, -dy);
-                double a_norm = fmod(fmod(tang, M_PI) + M_PI, M_PI);
-                if (a_norm < 0.39 || a_norm >= 2.75) ch = '-';
-                else if (a_norm < 1.18) ch = '\\';
-                else if (a_norm < 1.96) ch = '|';
+            if (dome_d > 0.90f && ny < 0.05f) {
+                float tang = atan2f(dx, -dy);
+                float a_norm = fmodf(fmodf(tang, (float)M_PI) + (float)M_PI, (float)M_PI);
+                if (a_norm < 0.39f || a_norm >= 2.75f) ch = '-';
+                else if (a_norm < 1.18f) ch = '\\';
+                else if (a_norm < 1.96f) ch = '|';
                 else ch = '/';
-            } else if (rim_glow > 0.65) {
+            } else if (rim_glow > 0.65f) {
                 ch = (col % 2 == 0) ? '~' : '=';
             } else {
                 int jitter = (col * 13 + row * 29) & 1;
-                int r_idx = (int)(lum * JF_RAMP_MAX) - jitter;
+                int r_idx = (int)(lum * (float)JF_RAMP_MAX) - jitter;
                 if (r_idx < 1) r_idx = 1;
                 if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
                 ch = JF_RAMP[r_idx];
             }
 
-            RGB c_cyan = sample_stops(CYAN_STOPS, 6, lum);
-            RGB c_vio = sample_stops(VIOLET_STOPS, 6, lum + 0.1 > 1.0 ? 1.0 : lum + 0.1);
-            double vio_mix = clampd(core_glow * 1.15 - fresnel * 0.45, 0.0, 1.0);
-            RGB col_rgb = lerp_rgb(c_cyan, c_vio, vio_mix);
+            RGB c_cyan = lut_lookup(CYAN_LUT, lum);
+            RGB c_vio = lut_lookup(VIOLET_LUT, lum + 0.1f);
+            float vio_mix = core_glow * 1.15f - fresnel * 0.45f;
+            RGB col_rgb = lerp_rgb_f(c_cyan, c_vio, vio_mix);
 
             int idx = row_off + col;
             cells[idx].ch = ch;
             cells[idx].r = col_rgb.r;
             cells[idx].g = col_rgb.g;
             cells[idx].b = col_rgb.b;
-            lum_buf[idx] = (float)lum;
+            lum_buf[idx] = lum;
         }
     }
 }
@@ -739,8 +783,8 @@ static void generate_blackhole_fast(Cell *cells, const BhCache *cache,
 static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
                             double cx, double cy, double aspect, double orbit_r,
                             double head_ang, double t, bool is_gold) {
-    const RGB *main_stops = is_gold ? KOI_GOLD_STOPS : CYAN_STOPS;
-    const RGB *accent_stops = is_gold ? KOI_RUBY_STOPS : VIOLET_STOPS;
+    const RGB *main_lut = is_gold ? KOI_GOLD_LUT : CYAN_LUT;
+    const RGB *accent_lut = is_gold ? KOI_RUBY_LUT : VIOLET_LUT;
 
     /* Angular span of the fish along the Yin-Yang orbit circle (~1.52 rad ≈ 87 deg). */
     const double arc_span = 1.52;
@@ -791,8 +835,8 @@ static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
         double lum = (1.0 - wf) * (0.42 + 0.20 * sin(wf * 14.0 - t * 5.0));
         if (lum < 0.08) continue;
         char ch = (w % 7 == 0) ? '*' : ((wf < 0.45) ? '~' : ((w % 2 == 0) ? ':' : '.'));
-        RGB col = lerp_rgb(sample_stops(KOI_RIPPLE_STOPS, 6, lum),
-                           sample_stops(main_stops, 6, lum), 0.45 * (1.0 - wf));
+        RGB col = lerp_rgb_f(lut_lookup(KOI_RIPPLE_LUT, (float)lum),
+                             lut_lookup(main_lut, (float)lum), (float)(0.45 * (1.0 - wf)));
         plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.72));
     }
 
@@ -835,8 +879,8 @@ static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
                 if (ch_i < 1) ch_i = 1;
                 if (ch_i > JF_RAMP_MAX) ch_i = JF_RAMP_MAX;
                 char ch = (kf > 0.72) ? ((k % 2 == 0) ? ':' : '.') : JF_RAMP[ch_i];
-                RGB col = lerp_rgb(sample_stops(main_stops, 6, lum),
-                                   sample_stops(accent_stops, 6, lum), 0.22 + 0.45 * kf);
+                RGB col = lerp_rgb_f(lut_lookup(main_lut, (float)lum),
+                                     lut_lookup(accent_lut, (float)lum), (float)(0.22 + 0.45 * kf));
                 plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.78));
             }
         }
@@ -857,7 +901,7 @@ static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
             int sc = (int)llround(cx + px * aspect);
             int sr = (int)llround(cy + py);
             double lum = 0.65 * (1.0 - kf * 0.65);
-            RGB col = sample_stops(main_stops, 6, lum + 0.15);
+            RGB col = lut_lookup(main_lut, (float)(lum + 0.15));
             plot_max(cells, lum_buf, cols, rows, sc, sr, (kf < 0.5) ? '~' : '.', col, (float)lum);
         }
     }
@@ -908,8 +952,8 @@ static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
                 if (r_idx < 1) r_idx = 1;
                 if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
                 char ch = (tu > 0.72) ? ((wi & 1) ? ':' : '.') : JF_RAMP[r_idx];
-                RGB col = lerp_rgb(sample_stops(main_stops, 6, lum),
-                                   sample_stops(accent_stops, 6, lum), 0.18 + 0.55 * tu);
+                RGB col = lerp_rgb_f(lut_lookup(main_lut, (float)lum),
+                                     lut_lookup(accent_lut, (float)lum), (float)(0.18 + 0.55 * tu));
                 plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.88));
                 continue;
             }
@@ -950,9 +994,9 @@ static void draw_single_koi(Cell *cells, float *lum_buf, int cols, int rows,
             if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
             char ch = JF_RAMP[r_idx];
 
-            RGB c_main = sample_stops(main_stops, 6, lum);
-            RGB c_acc = sample_stops(accent_stops, 6, lum);
-            RGB col = lerp_rgb(c_main, c_acc, spot_mix * 0.78);
+            RGB c_main = lut_lookup(main_lut, (float)lum);
+            RGB c_acc = lut_lookup(accent_lut, (float)lum);
+            RGB col = lerp_rgb_f(c_main, c_acc, (float)(spot_mix * 0.78));
             plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)lum);
         }
     }
@@ -987,7 +1031,7 @@ static void generate_twin_koi(Cell *cells, float *lum_buf, int cols, int rows, d
             int sc = (int)llround(cx + rad * cos(a) * aspect);
             int sr = (int)llround(cy + rad * sin(a));
             char ch = (lum > 0.28) ? '~' : ((k % 2 == 0) ? '-' : '.');
-            RGB col = sample_stops(KOI_RIPPLE_STOPS, 6, lum * 1.5);
+            RGB col = lut_lookup(KOI_RIPPLE_LUT, (float)(lum * 1.5));
             plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)(lum * 0.65));
         }
     }
@@ -1142,9 +1186,7 @@ static inline char *append_fg_rgb(char *p, uint8_t r, uint8_t g, uint8_t b) {
 }
 
 static inline bool cell_equal(Cell a, Cell b) {
-    if (a.ch != b.ch) return false;
-    if (a.ch == ' ') return true;
-    return a.r == b.r && a.g == b.g && a.b == b.b;
+    return memcmp(&a, &b, sizeof(Cell)) == 0;
 }
 
 static size_t encode_diff(const Cell *cur, const Cell *prev, int cols, int rows,
@@ -1258,13 +1300,14 @@ typedef struct {
 
 static bool alloc_buffers(Buffers *b, int cols, int rows) {
     memset(b, 0, sizeof(*b));
+    init_palettes();
     size_t total = (size_t)cols * (size_t)rows;
     b->cur = calloc(total, sizeof(Cell));
     b->prev = calloc(total, sizeof(Cell));
     b->aux = calloc(total, sizeof(Cell));
     b->lum = calloc(total, sizeof(float));
     b->rmap = calloc(total, sizeof(float));
-    b->out = malloc(total * 38 + 128);
+    b->out = malloc(total * 24 + 128);
     b->cols = cols;
     b->rows = rows;
     if (!b->cur || !b->prev || !b->aux || !b->lum || !b->rmap || !b->out) {
