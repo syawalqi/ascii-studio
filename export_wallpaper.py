@@ -16,6 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 from aurora import generate_aurora_grid
 from cyberpunk import generate_cyberpunk_grid
 from desert import generate_desert_grid
+from forest_lake import generate_forest_lake_grid
 
 
 DEFAULT_FONT = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
@@ -26,7 +27,20 @@ def _make_bg(scene: str, width: int, height: int) -> Image.Image:
     draw = ImageDraw.Draw(bg)
     for y in range(height):
         frac = y / max(1, height - 1)
-        if scene == "desert":
+        if scene == "lake":
+            if frac < 0.48:
+                u = frac / 0.48
+                # Soft morning sky blue -> warm misty golden-cream horizon over the lake
+                r = int(196 + 52 * u)
+                g = int(226 + 16 * u)
+                b = int(240 - 30 * u)
+            else:
+                u = (frac - 0.48) / 0.52
+                # Bright sunlit mirror lake -> deeper tranquil teal-blue water near the shore
+                r = int(192 - 96 * u)
+                g = int(222 - 74 * u)
+                b = int(224 - 64 * u)
+        elif scene == "desert":
             if frac < 0.48:
                 u = frac / 0.48
                 # Light airy morning desert sky: pale sky blue -> warm sunlit peach-gold horizon
@@ -88,9 +102,13 @@ def render_wallpaper_png(
 
     bg = _make_bg(scene, width, height)
 
-    if scene == "desert":
-        grid_ch, grid_col, grid_lum = generate_desert_grid(cols, rows, time_val)
-        # Light-mode composition: soft golden sun halo + crisp warm-ink ASCII drawn directly onto sunlit parchment!
+    if scene in ("desert", "lake"):
+        grid_ch, grid_col, grid_lum = (
+            generate_forest_lake_grid(cols, rows, time_val)
+            if scene == "lake"
+            else generate_desert_grid(cols, rows, time_val)
+        )
+        # Light-mode composition: warm golden sun & water-glint bloom + crisp ASCII drawn directly onto sunlit canvas!
         sun_halo = Image.new("RGB", (width, height), (0, 0, 0))
         h_draw = ImageDraw.Draw(sun_halo)
         for r in range(rows):
@@ -100,9 +118,12 @@ def render_wallpaper_png(
                 idx = row_off + c
                 if grid_lum[idx] > 0.70 and grid_ch[idx] != " ":
                     h_draw.text((pad_x + c * cell_w, py), grid_ch[idx], font=font, fill=grid_col[idx])
-        sun_blur = sun_halo.filter(ImageFilter.GaussianBlur(radius=28.0))
-        sun_blur = ImageEnhance.Brightness(sun_blur).enhance(0.85)
-        composed = ImageChops.screen(bg, sun_blur)
+        tight_glint = sun_halo.filter(ImageFilter.GaussianBlur(radius=6.0))
+        wide_halo = sun_halo.filter(ImageFilter.GaussianBlur(radius=28.0))
+        wide_halo = ImageEnhance.Brightness(wide_halo).enhance(0.85)
+        composed = ImageChops.screen(bg, wide_halo)
+        if scene == "lake":
+            composed = ImageChops.screen(composed, ImageEnhance.Brightness(tight_glint).enhance(0.75))
         c_draw = ImageDraw.Draw(composed)
         for r in range(rows):
             py = pad_y + r * cell_h
@@ -159,7 +180,7 @@ def render_wallpaper_png(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export high-res pure-ASCII wallpaper PNG")
-    parser.add_argument("--scene", choices=["aurora", "cyberpunk", "desert"], default="aurora", help="Scene to render")
+    parser.add_argument("--scene", choices=["aurora", "cyberpunk", "desert", "lake"], default="aurora", help="Scene to render")
     parser.add_argument("--out", type=Path, default=None, help="Output PNG path")
     parser.add_argument("--width", type=int, default=1920, help="Image width in pixels")
     parser.add_argument("--height", type=int, default=1080, help="Image height in pixels")
