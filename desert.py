@@ -34,15 +34,15 @@ INK_CARAVAN: RGB = (74, 40, 26)
 # 5 overlapping dune layers: (base_y, amp1, freq1, phase1, amp2, freq2, sunlit_rgb, shadow_rgb, crest_rgb)
 _DUNE_LAYERS: list[tuple[float, float, float, float, float, float, RGB, RGB, RGB]] = [
     # 0: Far hazy desert ridge
-    (0.49, 0.045, 4.2, 0.4, 0.018, 8.5, (218, 168, 120), (186, 128, 88), (242, 206, 162)),
+    (0.49, 0.048, 4.2, 0.4, 0.018, 8.5, (216, 162, 112), (168, 104, 66), (248, 214, 168)),
     # 1: Mid-far sweeping dunes (caravan walks here!)
-    (0.57, 0.062, 3.4, 2.1, 0.022, 7.1, (206, 146, 88), (156, 88, 52), (240, 196, 138)),
+    (0.57, 0.064, 3.4, 2.1, 0.022, 7.1, (198, 134, 76), (132, 66, 36), (246, 202, 140)),
     # 2: Midground valley dunes (oasis nestles below!)
-    (0.66, 0.065, 3.9, 4.3, 0.020, 8.2, (192, 124, 66), (134, 68, 36), (235, 182, 118)),
+    (0.66, 0.066, 3.9, 4.3, 0.020, 8.2, (182, 112, 54), (112, 50, 26), (240, 186, 118)),
     # 3: Near dramatic wind-sculpted dune
-    (0.77, 0.072, 3.1, 1.1, 0.024, 6.4, (176, 104, 48), (112, 52, 26), (226, 166, 98)),
+    (0.77, 0.074, 3.1, 1.1, 0.024, 6.4, (166, 92, 38), (92, 38, 18), (232, 168, 96)),
     # 4: Foreground sweeping corner dune
-    (0.89, 0.068, 2.7, 3.6, 0.018, 5.8, (158, 86, 38), (92, 40, 20), (214, 148, 84)),
+    (0.89, 0.070, 2.7, 3.6, 0.018, 5.8, (148, 76, 30), (72, 28, 14), (218, 148, 80)),
 ]
 
 
@@ -198,35 +198,38 @@ def _draw_camel(
     base_r: int,
     with_rider: bool = True,
 ) -> None:
-    """Draw a detailed ASCII camel (with optional hooded rider) striding left along a dune."""
+    """Draw a graceful, unmistakable Arabian dromedary camel silhouette striding left."""
     if with_rider:
         art = [
-            "         o       ",
-            "   __   /|\\      ",
-            "  /o \\  /##\\     ",
-            "  \\__/ /####\\_   ",
-            "    \\\\/#######\\, ",
-            "     \\########/| ",
-            "      | /  \\ |   ",
-            "      |/    \\|   ",
+            "             o           ",
+            "   ,,       /|\\          ",
+            "  <##=     /#@#\\         ",
+            "   \\#\\   _/#####\\        ",
+            "    \\#\\_/########\\,      ",
+            "     \\############|\\     ",
+            "      \\###/''\\###/  '    ",
+            "       | |    | |        ",
+            "      /  |    |  \\       ",
         ]
     else:
         art = [
-            "                 ",
-            "   __   .--.     ",
-            "  /o \\ /####\\    ",
-            "  \\__/ |#####\\_  ",
-            "    \\\\/#######\\, ",
-            "     \\########/| ",
-            "      | /  \\ |   ",
-            "      |/    \\|   ",
+            "                         ",
+            "   ,,      .--.          ",
+            "  <##=   _/####\\_        ",
+            "   \\#\\  /########\\       ",
+            "    \\#\\/##########\\,     ",
+            "     \\############|\\     ",
+            "      \\###/''\\###/  '    ",
+            "       | |    | |        ",
+            "      /  |    |  \\       ",
         ]
     h = len(art)
     w = max(len(s) for s in art)
     x0 = cx - w // 2
     y0 = base_r - h
-    rider_rgb: RGB = (138, 52, 34)  # Deep desert cloak terracotta
-    shadow_rgb: RGB = (146, 92, 54)
+    rider_rgb: RGB = (148, 48, 30)
+    pack_rgb: RGB = (118, 56, 32)
+    shadow_rgb: RGB = (134, 78, 44)
 
     for r_i, line in enumerate(art):
         r = y0 + r_i
@@ -239,20 +242,56 @@ def _draw_camel(
             if 0 <= c < cols:
                 idx = r * cols + c
                 grid_ch[idx] = ch
-                if with_rider and r_i <= 2 and c_i >= 7:
+                if with_rider and r_i <= 2 and c_i >= 10:
                     grid_col[idx] = rider_rgb
+                elif ch == "@":
+                    grid_col[idx] = pack_rgb
                 else:
                     grid_col[idx] = INK_CARAVAN
                 grid_lum[idx] = 0.15
 
-    # Subtle ground shadow cast left of the camel's hooves.
+    # Soft elongated sand shadow beneath the camel.
     if 0 <= base_r < rows:
-        for dx in range(-4, 5):
+        for dx in range(-6, 7):
             sc = cx + dx
             if 0 <= sc < cols:
                 idx = base_r * cols + sc
-                grid_ch[idx] = "_" if abs(dx) < 3 else "."
+                grid_ch[idx] = "_" if abs(dx) < 4 else "."
                 grid_col[idx] = shadow_rgb
+                grid_lum[idx] = 0.15
+
+
+def _draw_guide(
+    grid_ch: list[str],
+    grid_col: list[RGB],
+    grid_lum: list[float],
+    cols: int,
+    rows: int,
+    cx: int,
+    base_r: int,
+) -> None:
+    """Draw a robed Bedouin guide on foot leading the camel caravan with a staff."""
+    art = [
+        "  o  /",
+        " /|\\/",
+        " /#\\ ",
+        " /#\\ ",
+        " / \\ ",
+    ]
+    h = len(art)
+    y0 = base_r - h
+    for r_i, line in enumerate(art):
+        r = y0 + r_i
+        if not (0 <= r < rows):
+            continue
+        for c_i, ch in enumerate(line):
+            if ch == " ":
+                continue
+            c = cx - 2 + c_i
+            if 0 <= c < cols:
+                idx = r * cols + c
+                grid_ch[idx] = ch
+                grid_col[idx] = INK_CARAVAN
                 grid_lum[idx] = 0.15
 
 
@@ -378,10 +417,14 @@ def generate_desert_grid(cols: int, rows: int, t: float) -> tuple[list[str], lis
                 grid_col[idx] = col
                 grid_lum[idx] = 0.20
 
-        # Place the camel caravan walking along dune layer 1!
+        # Place the Bedouin guide + camel caravan walking along dune layer 1!
         if layer_idx == 1:
+            guide_u = (0.50 - t * 0.004) % 0.88 + 0.04
+            gc = int(guide_u * cols)
+            gr = int(_dune_y(guide_u, 1)[0] * rows) + 1
+            _draw_guide(grid_ch, grid_col, grid_lum, cols, rows, gc, gr)
             for k in range(3):
-                u = (0.56 + k * 0.085 - t * 0.004) % 0.90 + 0.05
+                u = (0.57 + k * 0.105 - t * 0.004) % 0.90 + 0.05
                 cc = int(u * cols)
                 cr = int(_dune_y(u, 1)[0] * rows) + 1
                 _draw_camel(grid_ch, grid_col, grid_lum, cols, rows, cc, cr, with_rider=(k != 1))
