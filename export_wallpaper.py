@@ -28,18 +28,18 @@ def _make_bg(scene: str, width: int, height: int) -> Image.Image:
     for y in range(height):
         frac = y / max(1, height - 1)
         if scene == "lake":
-            if frac < 0.48:
-                u = frac / 0.48
-                # Soft morning sky blue -> warm misty golden-cream horizon over the lake
-                r = int(196 + 52 * u)
-                g = int(226 + 16 * u)
-                b = int(240 - 30 * u)
+            if frac < 0.34:
+                u = frac / 0.34
+                # Dappled bright morning sky peeking through the forest canopy
+                r = int(202 + 34 * u)
+                g = int(230 + 12 * u)
+                b = int(236 - 8 * u)
             else:
-                u = (frac - 0.48) / 0.52
-                # Bright sunlit mirror lake -> deeper tranquil teal-blue water near the shore
-                r = int(192 - 96 * u)
-                g = int(222 - 74 * u)
-                b = int(224 - 64 * u)
+                u = (frac - 0.34) / 0.66
+                # Seamless sunlit turquoise pond -> rich tranquil emerald-teal foreground shore
+                r = int(236 - 148 * (u ** 0.85))
+                g = int(242 - 96 * (u ** 0.85))
+                b = int(228 - 76 * (u ** 0.85))
         elif scene == "desert":
             if frac < 0.48:
                 u = frac / 0.48

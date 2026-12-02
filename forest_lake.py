@@ -1,10 +1,11 @@
-"""Sunlit POV Forest Lake pure-ASCII scene (light-mode golden-morning palette).
+"""Intimate POV Secret Forest Pond pure-ASCII scene matching Galih's lakeside view sketch.
 
-First-person lakeside perspective:
-- Standing on the mossy shore looking out across glittering, sunlit water
-- Towering leafy forest trees & overhanging canopies framing left & right
-- Low golden sun casting a shimmering glitter path down the lake toward the viewer
-- Inverted tree & sky reflections rippling across the water, plus foreground reeds
+Composition:
+- Two massive ancient tree trunks framing left & right with flared roots at the bottom
+- Full overarching leafy forest canopy meeting across the entire top like a natural arch
+- Wide, shimmering oval sunlit pond seen through the tree-frame window, dotted with
+  bright sparkling diamond/starlight water glints
+- Lush foreground grass & swaying lakeside reeds across the bottom edge between the roots
 """
 
 from __future__ import annotations
@@ -15,33 +16,51 @@ from aurora import RGB, _lerp_rgb, _rgb_to_ansi256
 from canvas import AsciiCanvas, RenderParams
 
 
-# Sunlit forest & shimmering water palette (designed for crisp contrast on bright morning sky)
-SUN_CORE: RGB = (255, 253, 232)
-SUN_WARM: RGB = (255, 224, 132)
-SUN_RAY: RGB = (255, 238, 178)
+# Sunlit Ghibli-forest & sparkling water palette
+WATER_BRIGHT: RGB = (138, 212, 224)
+WATER_MID: RGB = (76, 168, 186)
+WATER_DEEP: RGB = (44, 126, 146)
+WATER_EDGE: RGB = (36, 98, 108)
+GLINT_CORE: RGB = (255, 254, 236)
+GLINT_GOLD: RGB = (255, 236, 152)
 
-MIST_HILL: RGB = (132, 168, 166)
-FAR_TREE: RGB = (78, 122, 108)
-MID_LEAF_DARK: RGB = (36, 84, 58)
-MID_LEAF_MID: RGB = (56, 118, 74)
-MID_LEAF_LIT: RGB = (118, 168, 86)
+CANOPY_DEEP: RGB = (18, 52, 36)
+CANOPY_DARK: RGB = (30, 78, 48)
+CANOPY_MID: RGB = (52, 118, 66)
+CANOPY_LIT: RGB = (114, 174, 82)
+CANOPY_SUN: RGB = (186, 212, 104)
 
-FG_LEAF_DARK: RGB = (22, 58, 42)
-FG_LEAF_MID: RGB = (40, 92, 58)
-FG_LEAF_LIT: RGB = (96, 152, 74)
-FG_LEAF_GOLD: RGB = (176, 198, 92)
+BARK_DEEP: RGB = (48, 30, 22)
+BARK_MID: RGB = (78, 52, 36)
+BARK_LIT: RGB = (122, 86, 56)
+MOSS_RGB: RGB = (74, 124, 62)
 
-BARK_DARK: RGB = (64, 42, 30)
-BARK_LIT: RGB = (104, 72, 48)
-REED_DARK: RGB = (34, 76, 48)
-REED_LIT: RGB = (76, 128, 68)
-ROCK_RGB: RGB = (88, 94, 86)
+GRASS_DEEP: RGB = (24, 66, 40)
+GRASS_MID: RGB = (46, 108, 56)
+GRASS_LIT: RGB = (102, 162, 74)
+GRASS_TIP: RGB = (158, 194, 88)
 
-WATER_SKY: RGB = (112, 178, 198)
-WATER_DEEP: RGB = (42, 114, 134)
-WATER_MID: RGB = (68, 146, 164)
-WATER_GLINT: RGB = (255, 250, 218)
-WATER_GOLD: RGB = (250, 216, 124)
+# Precomputed sparkling water glints across the oval pond: (u_x, u_y, size, phase)
+_GLINTS: list[tuple[float, float, int, float]] = [
+    (-0.42, -0.34, 1, 0.3),
+    (-0.24, -0.44, 2, 1.1),
+    (-0.08, -0.48, 3, 2.2),
+    (0.08, -0.36, 1, 3.0),
+    (0.22, -0.42, 2, 0.8),
+    (0.40, -0.30, 1, 4.1),
+    (-0.36, -0.05, 1, 1.7),
+    (-0.18, -0.12, 2, 2.9),
+    (0.02, -0.08, 3, 0.5),
+    (0.26, -0.14, 2, 3.6),
+    (0.44, -0.04, 1, 2.1),
+    (-0.30, 0.24, 2, 4.4),
+    (-0.10, 0.28, 1, 1.4),
+    (0.14, 0.22, 2, 2.6),
+    (0.32, 0.26, 1, 0.9),
+    (-0.46, 0.14, 1, 3.3),
+    (0.04, 0.44, 1, 1.9),
+    (-0.20, 0.42, 1, 4.7),
+]
 
 
 def _hash(a: int, b: int) -> int:
@@ -49,381 +68,345 @@ def _hash(a: int, b: int) -> int:
     return ((n ^ (n >> 13)) * 1274126177 >> 16) & 0xFFFF
 
 
-def _draw_leaf_cluster(
+def _draw_sparkle(
     grid_ch: list[str],
     grid_col: list[RGB],
     grid_lum: list[float],
     cols: int,
     rows: int,
-    cx: float,
-    cy: float,
-    rx: float,
-    ry: float,
-    dark_rgb: RGB,
-    mid_rgb: RGB,
-    lit_rgb: RGB,
-    gold_rgb: RGB,
-    sun_x: float,
-    seed: int,
+    cx: int,
+    cy: int,
+    size: int,
+    pulse: float,
 ) -> None:
-    """Draw a lush organic cluster of sunlit ASCII foliage."""
-    r0 = max(0, int(cy - ry - 1))
-    r1 = min(rows, int(cy + ry + 2))
-    c0 = max(0, int(cx - rx - 1))
-    c1 = min(cols, int(cx + rx + 2))
+    """Draw a crisp sparkling diamond/starlight glint on the shiny pond water."""
+    if pulse < 0.20:
+        return
+    col_hi = GLINT_CORE if pulse > 0.55 else GLINT_GOLD
+    col_lo = GLINT_GOLD
 
-    for r in range(r0, r1):
-        ny = (r - cy) / max(1.0, ry)
-        ny_sq = ny * ny
-        row_off = r * cols
-        for c in range(c0, c1):
-            nx = (c - cx) / max(1.0, rx)
-            # Organic ruffled leaf perimeter
-            h = (_hash(c + seed * 17, r + seed * 31) % 100) / 100.0
-            dist = nx * nx + ny_sq + (h - 0.5) * 0.34
-            if dist >= 1.0:
-                continue
-
-            idx = row_off + c
-            # Side facing the center sun catches golden-green sunlit rim highlights!
-            toward_sun = (1.0 if (sun_x > cx and nx > 0) or (sun_x < cx and nx < 0) else 0.0)
-            sun_lit = toward_sun * max(0.0, 1.0 - abs(ny + 0.25)) * (0.45 + 0.55 * abs(nx))
-
-            if sun_lit > 0.55 and dist > 0.45:
-                ch = "*" if h > 0.5 else "&"
-                col = gold_rgb if sun_lit > 0.72 else lit_rgb
-                lum = 0.55
-            elif dist < 0.45:
-                ch = "@" if h > 0.65 else ("#" if h > 0.25 else "%")
-                col = dark_rgb if ny > 0.1 else mid_rgb
-                lum = 0.18
-            elif dist < 0.78:
-                ch = "%" if h > 0.5 else ("&" if h > 0.2 else "#")
-                col = lit_rgb if (ny < -0.15 or toward_sun > 0.5) else mid_rgb
-                lum = 0.25
-            else:
-                ch = "^" if h > 0.6 else ("~" if h > 0.3 else "*")
-                col = lit_rgb if toward_sun > 0.5 else mid_rgb
-                lum = 0.28
-
-            grid_ch[idx] = ch
-            grid_col[idx] = col
-            grid_lum[idx] = lum
-
-
-def _draw_forest_tree(
-    grid_ch: list[str],
-    grid_col: list[RGB],
-    grid_lum: list[float],
-    cols: int,
-    rows: int,
-    base_c: int,
-    base_r: int,
-    tree_h: int,
-    trunk_w: int,
-    lean: float,
-    sun_x: float,
-    is_fg: bool,
-    seed: int,
-) -> None:
-    """Draw a tall leafy deciduous/forest tree with bark trunk, branches, and lush canopy."""
-    top_r = base_r - tree_h
-    dark_c = FG_LEAF_DARK if is_fg else MID_LEAF_DARK
-    mid_c = FG_LEAF_MID if is_fg else MID_LEAF_MID
-    lit_c = FG_LEAF_LIT if is_fg else MID_LEAF_LIT
-    gold_c = FG_LEAF_GOLD if is_fg else MID_LEAF_LIT
-
-    # 1. Textured bark trunk rising from the shore
-    for i in range(tree_h):
-        r = base_r - i
-        if r < 0 or r >= rows:
-            continue
-        frac = i / max(1, tree_h - 1)
-        cx = int(round(base_c + lean * (frac ** 1.3) * tree_h * 0.25))
-        half_w = max(0, int(round((trunk_w * 0.5) * (1.0 - frac * 0.55))))
-        for dx in range(-half_w, half_w + 1):
-            c = cx + dx
-            if not (0 <= c < cols):
-                continue
-            idx = r * cols + c
-            lit_edge = (sun_x > cx and dx == half_w) or (sun_x < cx and dx == -half_w)
-            grid_ch[idx] = "|" if abs(dx) == half_w else ("#" if (i + dx) % 2 == 0 else ":")
-            grid_col[idx] = BARK_LIT if lit_edge else BARK_DARK
-            grid_lum[idx] = 0.15
-
-    # 2. Layered overhanging leaf canopy puffs
-    crown_x = base_c + lean * tree_h * 0.25
-    canopy_r_x = max(5.0, tree_h * 0.52)
-    canopy_r_y = max(3.5, tree_h * 0.24)
-    puffs = (
-        (0.0, 0.05, 1.0, 0.95),
-        (-0.55, 0.18, 0.78, 0.72),
-        (0.55, 0.16, 0.78, 0.72),
-        (-0.28, -0.18, 0.72, 0.68),
-        (0.32, -0.16, 0.70, 0.65),
-    )
-    for pi, (ox, oy, sx, sy) in enumerate(puffs):
-        _draw_leaf_cluster(
-            grid_ch, grid_col, grid_lum, cols, rows,
-            cx=crown_x + ox * canopy_r_x,
-            cy=top_r + oy * tree_h,
-            rx=canopy_r_x * sx,
-            ry=canopy_r_y * sy,
-            dark_rgb=dark_c, mid_rgb=mid_c, lit_rgb=lit_c, gold_rgb=gold_c,
-            sun_x=sun_x, seed=seed + pi * 13,
+    if size == 1:
+        if 0 <= cy < rows and 0 <= cx < cols:
+            idx = cy * cols + cx
+            grid_ch[idx] = "*" if pulse > 0.6 else "^"
+            grid_col[idx] = col_hi
+            grid_lum[idx] = 0.92
+    elif size == 2:
+        pts = (
+            (0, -1, "^", col_lo, 0.85),
+            (-1, 0, "/", col_lo, 0.85),
+            (0, 0, "*", col_hi, 1.0),
+            (1, 0, "\\", col_lo, 0.85),
+            (0, 1, "~", col_lo, 0.72),
         )
-
-
-def _draw_shore_reeds(
-    grid_ch: list[str],
-    grid_col: list[RGB],
-    grid_lum: list[float],
-    cols: int,
-    rows: int,
-    side: int,  # -1 left, +1 right
-    t: float,
-) -> None:
-    """Draw foreground lakeside reeds & grasses curving gently over the water corners."""
-    count = max(14, cols // 14)
-    for i in range(count):
-        u = i / max(1, count - 1)
-        if side < 0:
-            base_c = int(u * cols * 0.22)
-        else:
-            base_c = int(cols - 1 - u * cols * 0.22)
-        reed_h = max(4, int(rows * (0.07 + 0.11 * (1.0 - u) + ((i * 37) % 10) / 180.0)))
-        lean = (-side) * (0.25 + ((i * 23) % 10) / 25.0)
-        sway = math.sin(t * 1.5 + i * 0.8) * 0.4
-        for step in range(reed_h):
-            r = rows - 1 - step
-            frac = step / max(1, reed_h - 1)
-            c = int(round(base_c + lean * (frac ** 1.5) * reed_h * 0.6 + sway * frac))
+        for dx, dy, ch, col, lum in pts:
+            r, c = cy + dy, cx + dx
             if 0 <= r < rows and 0 <= c < cols:
                 idx = r * cols + c
-                if step == reed_h - 1 and i % 3 == 0:
-                    grid_ch[idx] = "*"
-                    grid_col[idx] = BARK_LIT
+                grid_ch[idx] = ch
+                grid_col[idx] = col
+                grid_lum[idx] = lum
+    else:
+        pts = (
+            (0, -2, "^", col_lo, 0.82),
+            (-1, -1, "/", col_lo, 0.88),
+            (0, -1, "|", col_hi, 0.96),
+            (1, -1, "\\", col_lo, 0.88),
+            (-2, 0, "-", col_lo, 0.78),
+            (-1, 0, "*", col_hi, 0.96),
+            (0, 0, "@", col_hi, 1.0),
+            (1, 0, "*", col_hi, 0.96),
+            (2, 0, "-", col_lo, 0.78),
+            (-1, 1, "~", col_lo, 0.72),
+            (0, 1, "+", col_hi, 0.86),
+            (1, 1, "~", col_lo, 0.72),
+        )
+        for dx, dy, ch, col, lum in pts:
+            r, c = cy + dy, cx + dx
+            if 0 <= r < rows and 0 <= c < cols:
+                idx = r * cols + c
+                grid_ch[idx] = ch
+                grid_col[idx] = col
+                grid_lum[idx] = lum
+
+
+def _draw_massive_trunk(
+    grid_ch: list[str],
+    grid_col: list[RGB],
+    grid_lum: list[float],
+    cols: int,
+    rows: int,
+    side: int,  # -1 = left framing tree, +1 = right framing tree
+) -> None:
+    """Draw a massive ancient framing tree trunk with flared roots gripping the bottom shore."""
+    top_r = int(rows * 0.30)
+    base_center_x = cols * (0.145 if side < 0 else 0.855)
+    base_half_w = max(4.0, cols * 0.056)
+
+    for r in range(top_r, rows):
+        v = (r - top_r) / max(1, rows - top_r - 1)  # 0 at canopy -> 1 at roots
+        # Gentle organic trunk curve + dramatic flared roots at the bottom!
+        sway = math.sin(v * 3.1 + (0.0 if side < 0 else 1.4)) * (cols * 0.009)
+        root_flare = (max(0.0, (v - 0.76) / 0.24) ** 1.8) * (cols * 0.075)
+        upper_flare = (max(0.0, (0.18 - v) / 0.18) ** 1.6) * (cols * 0.032)
+
+        cx = base_center_x + sway
+        left_w = base_half_w + upper_flare + root_flare * (1.05 if side < 0 else 1.25)
+        right_w = base_half_w + upper_flare + root_flare * (1.25 if side < 0 else 1.05)
+
+        c0 = max(0, int(cx - left_w))
+        c1 = min(cols - 1, int(cx + right_w))
+        row_off = r * cols
+
+        for c in range(c0, c1 + 1):
+            u = (c - c0) / max(1, c1 - c0)  # 0 = left edge -> 1 = right edge
+            idx = row_off + c
+            h = _hash(c, r) % 100
+
+            # Inner side (facing the bright lake in the center) catches warm sunlit bark highlights!
+            lit_u = u if side < 0 else (1.0 - u)
+            is_edge = (c == c0) or (c == c1)
+            is_root_top = (v > 0.80) and (abs(c - cx) > base_half_w * 1.1) and (v < 0.86)
+
+            if is_edge:
+                ch = "(" if c == c0 else ")"
+                col = BARK_LIT if lit_u > 0.6 else BARK_DEEP
+            elif is_root_top and h < 55:
+                ch = "~" if h < 30 else "_"
+                col = MOSS_RGB
+            else:
+                # Vertical furrowed bark grain
+                groove = ((c + int(math.sin(r * 0.22 + c * 0.3) * 1.4)) % 4) == 0
+                if lit_u > 0.76:
+                    ch = ":" if groove else ("|" if h < 55 else ";")
+                    col = BARK_LIT
+                elif lit_u > 0.32:
+                    ch = "|" if groove else ("#" if h < 50 else ":")
+                    col = BARK_MID if h < 78 else MOSS_RGB
                 else:
-                    grid_ch[idx] = "/" if lean > 0.1 else ("\\" if lean < -0.1 else "|")
-                    grid_col[idx] = REED_LIT if (step > reed_h // 2) else REED_DARK
-                grid_lum[idx] = 0.20
+                    ch = "#" if groove else ("@" if h < 35 else "|")
+                    col = BARK_DEEP
+            grid_ch[idx] = ch
+            grid_col[idx] = col
+            grid_lum[idx] = 0.16
+
+
+def _draw_canopy_arch(
+    grid_ch: list[str],
+    grid_col: list[RGB],
+    grid_lum: list[float],
+    cols: int,
+    rows: int,
+) -> None:
+    """Draw the full overarching leafy canopy meeting across the entire top of the frame."""
+    # Overlapping scalloped leaf-cloud puffs forming a rich cathedral arch across the top & sides!
+    puffs = [
+        # Left giant tree crown
+        (0.05, 0.10, 0.16, 0.17, 1),
+        (0.18, 0.08, 0.17, 0.16, 2),
+        (0.32, 0.09, 0.16, 0.15, 3),
+        (0.44, 0.08, 0.13, 0.13, 4),
+        (0.11, 0.25, 0.14, 0.13, 5),
+        (0.24, 0.24, 0.13, 0.12, 6),
+        (0.35, 0.21, 0.10, 0.09, 7),
+        # Right giant tree crown (meets left canopy at top center!)
+        (0.57, 0.08, 0.15, 0.13, 8),
+        (0.71, 0.09, 0.17, 0.15, 9),
+        (0.86, 0.10, 0.18, 0.17, 10),
+        (0.96, 0.18, 0.14, 0.18, 11),
+        (0.67, 0.21, 0.12, 0.10, 12),
+        (0.81, 0.26, 0.15, 0.14, 13),
+        (0.91, 0.35, 0.13, 0.13, 14),
+        (0.04, 0.32, 0.10, 0.12, 15),
+    ]
+
+    for cx_n, cy_n, rx_n, ry_n, seed in puffs:
+        cx = cx_n * cols
+        cy = cy_n * rows
+        rx = max(6.0, rx_n * cols)
+        ry = max(4.0, ry_n * rows)
+        r0 = max(0, int(cy - ry - 1))
+        r1 = min(rows, int(cy + ry + 2))
+        c0 = max(0, int(cx - rx - 1))
+        c1 = min(cols, int(cx + rx + 2))
+
+        for r in range(r0, r1):
+            ny = (r - cy) / ry
+            ny_sq = ny * ny
+            row_off = r * cols
+            for c in range(c0, c1):
+                nx = (c - cx) / rx
+                h = (_hash(c + seed * 19, r + seed * 37) % 100) / 100.0
+                dist = nx * nx + ny_sq + (h - 0.5) * 0.30
+                if dist >= 1.0:
+                    continue
+
+                idx = row_off + c
+                # Lower edge of the overarching canopy catches bright reflected lake sunlight!
+                lower_rim = (ny > 0.32) and (dist > 0.55)
+                sun_dapple = (dist > 0.45) and (h > 0.86)
+
+                if lower_rim:
+                    ch = "*" if h > 0.62 else ("&" if h > 0.30 else "^")
+                    col = CANOPY_SUN if h > 0.55 else CANOPY_LIT
+                    lum = 0.62
+                elif sun_dapple:
+                    ch = "*" if h > 0.93 else "+"
+                    col = CANOPY_SUN
+                    lum = 0.72
+                elif dist < 0.48:
+                    ch = "@" if h > 0.65 else ("#" if h > 0.25 else "%")
+                    col = CANOPY_DEEP if ny < 0.0 else CANOPY_DARK
+                    lum = 0.14
+                elif dist < 0.80:
+                    ch = "%" if h > 0.50 else ("&" if h > 0.20 else "#")
+                    col = CANOPY_MID if (ny > -0.1 or h > 0.55) else CANOPY_DARK
+                    lum = 0.22
+                else:
+                    ch = "^" if h > 0.55 else ("~" if h > 0.25 else "&")
+                    col = CANOPY_LIT if ny > 0.0 else CANOPY_MID
+                    lum = 0.30
+
+                grid_ch[idx] = ch
+                grid_col[idx] = col
+                grid_lum[idx] = lum
+
+
+def _draw_foreground_grass(
+    grid_ch: list[str],
+    grid_col: list[RGB],
+    grid_lum: list[float],
+    cols: int,
+    rows: int,
+    t: float,
+) -> None:
+    """Draw lush mossy foreground shore & swaying tall grass/reeds between the two tree roots."""
+    # Soft mossy ground strip along the very bottom
+    shore_start = int(rows * 0.88)
+    for r in range(shore_start, rows):
+        v = (r - shore_start) / max(1, rows - shore_start - 1)
+        row_off = r * cols
+        for c in range(cols):
+            # Mound gently higher near left & right tree roots, lower in the center
+            u = c / max(1, cols - 1)
+            edge_h = (abs(u - 0.5) * 2.0) ** 1.6
+            if v + edge_h * 0.45 < 0.38:
+                continue
+            idx = row_off + c
+            h = _hash(c, r) % 10
+            grid_ch[idx] = "," if h < 4 else ("." if h < 7 else "^")
+            grid_col[idx] = GRASS_DEEP if v > 0.55 else GRASS_MID
+            grid_lum[idx] = 0.16
+
+    # Tall curved grass blades & lakeside reeds arching upward across the bottom center!
+    blade_count = max(48, cols // 4)
+    for i in range(blade_count):
+        u = 0.16 + (i / max(1, blade_count - 1)) * 0.68
+        base_c = int(u * cols)
+        h_rand = (_hash(i, 41) % 100) / 100.0
+        # Taller grass tufts spaced naturally across the foreground
+        blade_h = max(5, int(rows * (0.10 + 0.16 * h_rand)))
+        lean = ((_hash(i, 73) % 100) / 100.0 - 0.42) * 0.95
+        sway = math.sin(t * 1.4 + i * 0.7) * 0.45
+
+        for step in range(blade_h):
+            r = rows - 1 - step
+            frac = step / max(1, blade_h - 1)
+            c = int(round(base_c + lean * (frac ** 1.55) * blade_h * 0.72 + sway * (frac ** 1.6)))
+            if 0 <= r < rows and 0 <= c < cols:
+                idx = r * cols + c
+                if step == blade_h - 1:
+                    ch = "'" if abs(lean) < 0.25 else ("/" if lean > 0 else "\\")
+                    col = GRASS_TIP
+                    lum = 0.35
+                else:
+                    ch = "/" if lean > 0.18 else ("\\" if lean < -0.18 else "|")
+                    col = GRASS_LIT if frac > 0.55 else (GRASS_MID if frac > 0.25 else GRASS_DEEP)
+                    lum = 0.22
+                grid_ch[idx] = ch
+                grid_col[idx] = col
+                grid_lum[idx] = lum
 
 
 def generate_forest_lake_grid(cols: int, rows: int, t: float) -> tuple[list[str], list[RGB], list[float]]:
-    """Generate a full-resolution 24-bit RGB pure-ASCII sunlit POV forest lake."""
+    """Generate the POV lakeside forest portal scene matching Galih's sketch."""
     total = cols * rows
     grid_ch = [" "] * total
     grid_col: list[RGB] = [(0, 0, 0)] * total
     grid_lum = [0.0] * total
 
-    horizon_r = int(rows * 0.48)
-    sun_cx = cols * 0.52
-    sun_cy = rows * 0.34
-    sun_r = max(3.5, min(rows * 0.085, cols * 0.042))
+    # 1. Wide Luminous Oval Forest Pond centered behind the two giant framing trees!
+    pond_cx = cols * 0.50
+    pond_cy = rows * 0.59
+    pond_rx = cols * 0.46
+    pond_ry = rows * 0.25
 
-    # 1. Glowing morning sun + soft diagonal sunbeams filtering into the forest clearing.
-    for r in range(horizon_r + 2):
+    for r in range(rows):
+        ny = (r - pond_cy) / max(1.0, pond_ry)
+        ny_sq = ny * ny
         row_off = r * cols
         for c in range(cols):
-            dx = (c - sun_cx) * 0.50
-            dy = r - sun_cy
-            d = math.hypot(dx, dy)
+            nx = (c - pond_cx) / max(1.0, pond_rx)
+            d_sq = nx * nx + ny_sq
             idx = row_off + c
-            if d <= sun_r:
-                edge = 1.0 - (d / sun_r) ** 2.2
-                grid_ch[idx] = "@" if edge > 0.72 else ("#" if edge > 0.42 else "*")
-                grid_col[idx] = _lerp_rgb(SUN_WARM, SUN_CORE, edge)
-                grid_lum[idx] = 0.98
-            elif d <= sun_r * 2.4:
-                ang = math.atan2(dy, dx)
-                ray = 0.5 + 0.5 * math.sin(ang * 10.0 + t * 0.3)
-                fade = (1.0 - (d - sun_r) / (sun_r * 1.4)) * (0.45 + 0.55 * ray)
-                if fade > 0.25 and ((c + r) % 2 == 0):
-                    grid_ch[idx] = ":" if fade > 0.55 else "."
-                    grid_col[idx] = _lerp_rgb(SUN_RAY, SUN_WARM, fade)
-                    grid_lum[idx] = 0.75 * fade
 
-    # 2. Distant misty blue-green forest hills on the far side of the lake.
-    for c in range(cols):
-        nx = c / max(1, cols - 1)
-        hill = (
-            math.sin(nx * 5.2 + 0.4) * 0.045
-            + math.cos(nx * 11.5 - 0.8) * 0.018
-            + abs(nx - 0.52) * 0.08
-        )
-        peak_r = max(4, int((0.46 - hill) * rows))
-        for r in range(peak_r, horizon_r):
-            idx = r * cols + c
-            if grid_lum[idx] > 0.85:
-                continue
-            d_top = r - peak_r
-            if d_top == 0:
-                grid_ch[idx] = "^" if (c % 2 == 0) else "~"
-                grid_col[idx] = _lerp_rgb(MIST_HILL, SUN_RAY, 0.35 if abs(nx - 0.52) < 0.22 else 0.1)
-            else:
-                grid_ch[idx] = ":" if ((c + r) % 3 == 0) else "."
-                grid_col[idx] = FAR_TREE if d_top > 3 else MIST_HILL
-            grid_lum[idx] = 0.20
+            if d_sq <= 1.0:
+                d = math.sqrt(d_sq)
+                # Shimmering sunlit ripples across the whole oval pond!
+                ripple = (
+                    math.sin(r * 1.45 - t * 2.2 + math.sin(c * 0.16) * 1.5) * 0.55
+                    + math.sin(c * 0.28 + r * 0.75 - t * 1.7) * 0.45
+                )
+                # Center of the pond glows brightest with reflected sky & sunlight;
+                # outer perimeter darkens softly into emerald-teal tree reflections.
+                center_glow = max(0.0, 1.0 - d * 0.92)
+                base_col = _lerp_rgb(WATER_EDGE, WATER_BRIGHT, center_glow)
 
-    # Far shoreline soft misty conifer silhouette along the distant cove edge
-    for c in range(cols):
-        nx = c / max(1, cols - 1)
-        h_pine = 2 + int(abs(math.sin(nx * 29.0 + 0.5)) * 3.5) + int(abs(nx - 0.52) * 5.0)
-        for s in range(h_pine):
-            r = horizon_r - 1 - s
-            if 0 <= r < rows:
-                idx = r * cols + c
-                grid_ch[idx] = "^" if s == h_pine - 1 else (":" if (c + s) % 2 == 0 else "#")
-                grid_col[idx] = FAR_TREE if s > 0 else MID_LEAF_DARK
-                grid_lum[idx] = 0.18
-
-    # 3. Shimmering Perspective Mirror Lake (with widening golden sun-glitter path!).
-    for r in range(horizon_r, rows):
-        w_frac = (r - horizon_r) / max(1, rows - horizon_r - 1)  # 0 at far shore -> 1 at viewer's feet
-        row_off = r * cols
-        # Sun glitter cone widens gracefully in perspective as it approaches the viewer!
-        glitter_half_w = cols * (0.045 + 0.175 * (w_frac ** 1.15))
-
-        for c in range(cols):
-            idx = row_off + c
-            nx = c / max(1, cols - 1)
-            # Distance from the shimmering golden sun reflection path down the lake center
-            dx_sun = abs(c - sun_cx)
-            ripple = (
-                math.sin(r * 1.45 - t * 2.5 + math.sin(c * 0.18) * 1.4) * 0.55
-                + math.sin(c * 0.32 + r * 0.85 - t * 1.9) * 0.45
-            )
-
-            # Near left & right banks, water reflects the dark lush green overhanging forest canopy!
-            bank_edge = 0.22 + 0.14 * w_frac
-            in_tree_reflection = (nx < bank_edge) or (nx > 1.0 - bank_edge)
-
-            if dx_sun < glitter_half_w:
-                sun_strength = (1.0 - (dx_sun / glitter_half_w) ** 1.4) * (0.55 + 0.45 * ripple)
-                if sun_strength > 0.62:
-                    grid_ch[idx] = "*" if ripple > 0.35 else "="
-                    grid_col[idx] = WATER_GLINT
-                    grid_lum[idx] = 0.96
-                    continue
-                if sun_strength > 0.30:
-                    grid_ch[idx] = "~" if (c + r) % 2 == 0 else "-"
-                    grid_col[idx] = _lerp_rgb(WATER_MID, WATER_GOLD, sun_strength * 1.2)
-                    grid_lum[idx] = 0.78
-                    continue
-
-            if in_tree_reflection:
-                # Rippled emerald-teal reflection of the forest trees lining both banks!
-                dist_bank = min(nx, 1.0 - nx) / max(0.01, bank_edge)
-                refl_col = _lerp_rgb(FG_LEAF_DARK, WATER_DEEP, dist_bank * 0.75)
-                if ripple > 0.45:
-                    grid_ch[idx] = "~"
-                    grid_col[idx] = _lerp_rgb(refl_col, WATER_MID, 0.45)
-                elif (c + r * 3) % 4 == 0:
-                    grid_ch[idx] = "-"
-                    grid_col[idx] = refl_col
+                if ripple > 0.62 and d < 0.85:
+                    ch = "~" if (c + r) % 2 == 0 else "="
+                    col = _lerp_rgb(base_col, GLINT_CORE, 0.62 * center_glow + 0.18)
+                    lum = 0.78 * center_glow + 0.25
+                elif ripple > 0.12:
+                    ch = "-" if (c % 2 == 0) else "~"
+                    col = _lerp_rgb(base_col, WATER_MID, 0.35)
+                    lum = 0.36
                 else:
-                    grid_ch[idx] = ":" if dist_bank < 0.45 else "."
-                    grid_col[idx] = refl_col
-                grid_lum[idx] = 0.22
-            else:
-                # Calm sunlit turquoise-sky water with gentle horizontal ripples
-                base_w = _lerp_rgb(WATER_SKY, WATER_DEEP, w_frac * 0.72)
-                if ripple > 0.58:
-                    grid_ch[idx] = "~"
-                    grid_col[idx] = _lerp_rgb(base_w, WATER_GLINT, 0.45)
-                    grid_lum[idx] = 0.52
-                elif ripple > 0.10:
-                    grid_ch[idx] = "-" if (c % 2 == 0) else "="
-                    grid_col[idx] = _lerp_rgb(base_w, WATER_MID, 0.5)
-                    grid_lum[idx] = 0.30
-                else:
-                    grid_ch[idx] = "."
-                    grid_col[idx] = base_w
-                    grid_lum[idx] = 0.18
+                    ch = "." if d < 0.82 else ":"
+                    col = _lerp_rgb(WATER_DEEP, base_col, 0.55)
+                    lum = 0.22
 
-    # 3b. Curved mossy left & right shoreline banks (creating a natural forest cove so
-    #     every tree trunk is firmly rooted on lush land instead of floating in water!).
-    for r in range(horizon_r, rows):
-        w_frac = (r - horizon_r) / max(1, rows - horizon_r - 1)
-        row_off = r * cols
-        # Cove banks curve smoothly inward from far shore (25% width) to foreground corners (14% width)
-        # with organic shoreline undulation.
-        left_bank = int(cols * (0.24 * (1.0 - w_frac * 0.48) + math.sin(w_frac * 4.5 + 0.6) * 0.022))
-        right_bank = int(cols * (1.0 - (0.24 * (1.0 - w_frac * 0.48) + math.cos(w_frac * 4.2 + 0.3) * 0.022)))
-
-        for c in range(0, min(cols, left_bank + 2)):
-            idx = row_off + c
-            dist_edge = left_bank - c
-            if dist_edge < 0:
-                grid_ch[idx] = "~"
-                grid_col[idx] = WATER_GLINT if (c + r) % 3 == 0 else WATER_MID
-                grid_lum[idx] = 0.45
-            elif dist_edge <= 1:
-                grid_ch[idx] = "=" if (c + r) % 2 == 0 else "_"
-                grid_col[idx] = ROCK_RGB
-                grid_lum[idx] = 0.20
-            else:
+                grid_ch[idx] = ch
+                grid_col[idx] = col
+                grid_lum[idx] = lum
+            elif r > pond_cy - pond_ry * 0.8 and r < pond_cy + pond_ry * 1.3:
+                # Soft mossy meadow & distant forest floor surrounding the oval pond edge
                 h = _hash(c, r) % 10
-                grid_ch[idx] = "," if h < 4 else ("." if h < 7 else ("~" if h == 7 else "^"))
-                grid_col[idx] = MID_LEAF_LIT if (h > 6 and dist_edge < 8) else (FG_LEAF_MID if h < 5 else FG_LEAF_DARK)
-                grid_lum[idx] = 0.18
+                grid_ch[idx] = "." if h < 6 else ","
+                grid_col[idx] = CANOPY_MID if h < 4 else CANOPY_DARK
+                grid_lum[idx] = 0.16
 
-        for c in range(max(0, right_bank - 1), cols):
-            idx = row_off + c
-            dist_edge = c - right_bank
-            if dist_edge < 0:
-                grid_ch[idx] = "~"
-                grid_col[idx] = WATER_GLINT if (c + r) % 3 == 0 else WATER_MID
-                grid_lum[idx] = 0.45
-            elif dist_edge <= 1:
-                grid_ch[idx] = "=" if (c + r) % 2 == 0 else "_"
-                grid_col[idx] = ROCK_RGB
-                grid_lum[idx] = 0.20
-            else:
-                h = _hash(c, r) % 10
-                grid_ch[idx] = "," if h < 4 else ("." if h < 7 else ("~" if h == 7 else "^"))
-                grid_col[idx] = MID_LEAF_LIT if (h > 6 and dist_edge < 8) else (FG_LEAF_MID if h < 5 else FG_LEAF_DARK)
-                grid_lum[idx] = 0.18
+    # 2. Scattered sparkling diamond/starlight glints across the shiny oval water!
+    for ux, uy, size, phase in _GLINTS:
+        gx = int(pond_cx + ux * pond_rx * 0.86)
+        gy = int(pond_cy + uy * pond_ry * 0.86)
+        pulse = 0.55 + 0.45 * math.sin(t * 2.4 + phase)
+        _draw_sparkle(grid_ch, grid_col, grid_lum, cols, rows, gx, gy, size, pulse)
 
-    # 4. Midground Shoreline Forest Trees (rooted firmly on the mossy cove banks!).
-    mid_trees = [
-        (0.11, 0.63, 0.36, 3, 0.26, 11),
-        (0.18, 0.56, 0.28, 2, 0.16, 12),
-        (0.89, 0.63, 0.37, 3, -0.26, 13),
-        (0.82, 0.56, 0.28, 2, -0.16, 14),
-    ]
-    for xn, yn, hn, tw, lean, sd in mid_trees:
-        _draw_forest_tree(
-            grid_ch, grid_col, grid_lum, cols, rows,
-            base_c=int(cols * xn), base_r=int(rows * yn),
-            tree_h=max(8, int(rows * hn)), trunk_w=tw,
-            lean=lean, sun_x=sun_cx, is_fg=False, seed=sd,
-        )
+    # 3. Two Massive Ancient Framing Tree Trunks (Left & Right with flared roots!).
+    _draw_massive_trunk(grid_ch, grid_col, grid_lum, cols, rows, side=-1)
+    _draw_massive_trunk(grid_ch, grid_col, grid_lum, cols, rows, side=+1)
 
-    # 5. Towering Foreground POV Framing Forest Trees (arching across top-left & top-right!).
-    fg_trees = [
-        (0.03, 0.88, 0.74, 6, 0.34, 21),
-        (0.09, 0.78, 0.56, 4, 0.22, 22),
-        (0.97, 0.88, 0.76, 6, -0.34, 23),
-        (0.91, 0.77, 0.56, 4, -0.22, 24),
-    ]
-    for xn, yn, hn, tw, lean, sd in fg_trees:
-        _draw_forest_tree(
-            grid_ch, grid_col, grid_lum, cols, rows,
-            base_c=int(cols * xn), base_r=int(rows * yn),
-            tree_h=max(14, int(rows * hn)), trunk_w=tw,
-            lean=lean, sun_x=sun_cx, is_fg=True, seed=sd,
-        )
+    # 4. Full Overarching Forest Canopy meeting across the entire top!
+    _draw_canopy_arch(grid_ch, grid_col, grid_lum, cols, rows)
 
-    # 6. Mossy foreground rocks & lakeside reeds at bottom-left & bottom-right corners!
-    for side in (-1, 1):
-        _draw_shore_reeds(grid_ch, grid_col, grid_lum, cols, rows, side, t)
+    # 5. Foreground Swaying Lakeside Grass & Reeds across the bottom between the roots!
+    _draw_foreground_grass(grid_ch, grid_col, grid_lum, cols, rows, t)
 
     return (grid_ch, grid_col, grid_lum)
 
 
 def render_forest_lake(canvas: AsciiCanvas, params: RenderParams) -> None:
-    """Render live sunlit POV Forest Lake into AsciiCanvas."""
+    """Render live POV Secret Forest Pond into AsciiCanvas."""
     t = params.time if params.auto_spin else 1.2
     grid_ch, grid_col, grid_lum = generate_forest_lake_grid(canvas.width, canvas.height, t)
     w = canvas.width
