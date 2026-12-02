@@ -7,6 +7,7 @@ import math
 import random
 from typing import Callable
 
+from aurora import render_aurora
 from blackhole import render_blackhole
 from canvas import AsciiCanvas, DONUT_RAMP, RenderParams
 
@@ -374,6 +375,7 @@ class SceneSpec:
 
 
 SCENES: list[SceneSpec] = [
+    SceneSpec("aurora", "AURORA", "cyber", render_aurora),
     SceneSpec("blackhole", "BLACK HOLE", "amber", render_blackhole),
     SceneSpec("donut", "3D DONUT", "crt", render_donut),
     SceneSpec("cube", "3D CUBE", "amber", render_cube),
