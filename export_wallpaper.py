@@ -18,6 +18,7 @@ from blackhole import generate_blackhole_grid
 from cyberpunk import generate_cyberpunk_grid
 from desert import generate_desert_grid
 from forest_lake import generate_forest_lake_grid
+from jellyfish import generate_jellyfish_grid
 
 
 DEFAULT_FONT = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
@@ -28,7 +29,12 @@ def _make_bg(scene: str, width: int, height: int) -> Image.Image:
     draw = ImageDraw.Draw(bg)
     for y in range(height):
         frac = y / max(1, height - 1)
-        if scene == "blackhole":
+        if scene == "jellyfish":
+            # Deep abyssal midnight ocean gradient (subtle teal-indigo depth)
+            r = int(2 + 2 * (1.0 - frac))
+            g = int(5 + 8 * (1.0 - frac))
+            b = int(12 + 16 * (1.0 - frac))
+        elif scene == "blackhole":
             # Deep cosmic void with ultra-subtle sapphire space depth
             r = 2
             g = int(4 + 3 * (1.0 - abs(frac - 0.5) * 2.0))
@@ -128,7 +134,12 @@ def render_wallpaper_png(
         wide_halo = sun_halo.filter(ImageFilter.GaussianBlur(radius=28.0))
         wide_halo = ImageEnhance.Brightness(wide_halo).enhance(0.85)
         composed = ImageChops.screen(bg, wide_halo)
-        if scene == "blackhole":
+        if scene == "jellyfish":
+            # Deep abyssal midnight ocean gradient (subtle teal-indigo depth)
+            r = int(2 + 2 * (1.0 - frac))
+            g = int(5 + 8 * (1.0 - frac))
+            b = int(12 + 16 * (1.0 - frac))
+        elif scene == "blackhole":
             # Deep cosmic void with ultra-subtle sapphire space depth
             r = 2
             g = int(4 + 3 * (1.0 - abs(frac - 0.5) * 2.0))
@@ -148,7 +159,10 @@ def render_wallpaper_png(
         composed.save(out_path, format="PNG", optimize=True)
         return out_path
 
-    if scene == "blackhole":
+    if scene == "jellyfish":
+        grid_ch, grid_col, grid_lum = generate_jellyfish_grid(cols, rows, time_val)
+        glow_thresh = 0.25
+    elif scene == "blackhole":
         grid_ch, grid_col, grid_lum = generate_blackhole_grid(cols, rows, time_val)
         glow_thresh = 0.24
     elif scene == "cyberpunk":
@@ -194,7 +208,7 @@ def render_wallpaper_png(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export high-res pure-ASCII wallpaper PNG")
-    parser.add_argument("--scene", choices=["aurora", "cyberpunk", "desert", "lake", "blackhole"], default="aurora", help="Scene to render")
+    parser.add_argument("--scene", choices=["aurora", "cyberpunk", "desert", "lake", "blackhole", "jellyfish"], default="aurora", help="Scene to render")
     parser.add_argument("--out", type=Path, default=None, help="Output PNG path")
     parser.add_argument("--width", type=int, default=1920, help="Image width in pixels")
     parser.add_argument("--height", type=int, default=1080, help="Image height in pixels")
