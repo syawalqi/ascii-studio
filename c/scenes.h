@@ -37,7 +37,8 @@ enum SceneId {
     SCENE_GMS = 6,
     SCENE_EYE = 7,
     SCENE_DYSON = 8,
-    SCENE_COUNT = 9
+    SCENE_LORENZ = 9,
+    SCENE_COUNT = 10
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -2899,6 +2900,183 @@ static void generate_dyson_swarm(Cell *cells, float *zbuf, int cols, int rows, d
     }
 }
 
+/* ============================================================================
+ * Scene 10: 3D Lorenz Chaos Butterfly (4,500-pt RK4 Attractor + Racing Neon Comets)
+ * ============================================================================ */
+
+enum { LORENZ_N = 4500 };
+
+typedef struct {
+    float x[LORENZ_N];
+    float y[LORENZ_N];
+    float z[LORENZ_N];
+    bool ready;
+} LorenzCache;
+
+static LorenzCache g_lorenz = {0};
+
+static void init_lorenz_cache(void) {
+    if (g_lorenz.ready) return;
+    double x = 0.1, y = 0.0, z = 0.0;
+    const double sigma = 10.0, rho = 28.0, beta = 8.0 / 3.0;
+    const double dt = 0.0058;
+
+    /* Skip initial transient so every point lies cleanly on the butterfly attractor */
+    for (int i = 0; i < 600 + LORENZ_N; i++) {
+        /* 4th-order Runge-Kutta step */
+        double k1x = sigma * (y - x);
+        double k1y = x * (rho - z) - y;
+        double k1z = x * y - beta * z;
+
+        double x2 = x + 0.5 * dt * k1x, y2 = y + 0.5 * dt * k1y, z2 = z + 0.5 * dt * k1z;
+        double k2x = sigma * (y2 - x2);
+        double k2y = x2 * (rho - z2) - y2;
+        double k2z = x2 * y2 - beta * z2;
+
+        double x3 = x + 0.5 * dt * k2x, y3 = y + 0.5 * dt * k2y, z3 = z + 0.5 * dt * k2z;
+        double k3x = sigma * (y3 - x3);
+        double k3y = x3 * (rho - z3) - y3;
+        double k3z = x3 * y3 - beta * z3;
+
+        double x4 = x + dt * k3x, y4 = y + dt * k3y, z4 = z + dt * k3z;
+        double k4x = sigma * (y4 - x4);
+        double k4y = x4 * (rho - z4) - y4;
+        double k4z = x4 * y4 - beta * z4;
+
+        x += (dt / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
+        y += (dt / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y);
+        z += (dt / 6.0) * (k1z + 2.0 * k2z + 2.0 * k3z + k4z);
+
+        if (i >= 600) {
+            int idx = i - 600;
+            /* Normalize to roughly [-1..+1] centered on the iconic butterfly wings */
+            g_lorenz.x[idx] = (float)(x * 0.044);
+            g_lorenz.y[idx] = (float)((z - 25.0) * 0.044);
+            g_lorenz.z[idx] = (float)(y * 0.044);
+        }
+    }
+    g_lorenz.ready = true;
+}
+
+static void generate_lorenz_butterfly(Cell *cells, float *lum_buf, int cols, int rows, double t) {
+    init_lorenz_cache();
+    clear_grid(cells, lum_buf, cols * rows);
+
+    const float cx = (float)cols * 0.50f;
+    const float cy = (float)rows * 0.52f;
+    const float aspect = (float)g_aspect;
+    const float ft = (float)t;
+
+    float s1 = (float)rows * 0.44f;
+    float s2 = ((float)cols / aspect) * 0.34f;
+    const float scale = s1 < s2 ? s1 : s2;
+
+    /* Smooth continuous color shift for the butterfly wings & racing comet trails! */
+    const RGB *const wing_pri_luts[4] = {CYAN_LUT, VIOLET_LUT, KOI_GOLD_LUT, FERN_LUT};
+    const RGB *const wing_sec_luts[4] = {VIOLET_LUT, SAKURA_LUT, CYAN_LUT, CYAN_LUT};
+    RGB pri_lut[256], sec_lut[256];
+    blend_lut_cycle(pri_lut, wing_pri_luts, 4, ft * 0.11f);
+    blend_lut_cycle(sec_lut, wing_sec_luts, 4, ft * 0.11f);
+
+    /* Subtle twinkling stars in pitch-black space */
+    for (int i = 0; i < 85; i++) {
+        int px = (int)((((i * 131 + 17) % 997) / 997.0) * cols);
+        int py = (int)((((i * 73 + 29) % 991) / 991.0) * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        float tw = 0.5f + 0.5f * sinf(ft * 1.2f + (float)i * 1.3f);
+        if (tw < 0.38f) continue;
+        float b = 0.22f + 0.45f * tw;
+        RGB sc_c = {(uint8_t)(165 * b), (uint8_t)(210 * b), (uint8_t)(255 * b)};
+        plot_max(cells, lum_buf, cols, rows, px, py, (tw > 0.90f) ? '+' : '.', sc_c, 0.18f * b);
+    }
+
+    /* Smooth 3D sculpture rotation (graceful turntable + gentle tilt breathing) */
+    float rot_y = ft * 0.34f;
+    float rot_x = 0.24f + 0.14f * sinf(ft * 0.27f);
+    float cry = cosf(rot_y), sry = sinf(rot_y);
+    float crx = cosf(rot_x), srx = sinf(rot_x);
+
+    /* 4 blazing energy comets continuously racing along the 4,500-point butterfly trajectory! */
+    const int head_base = (int)(ft * 260.0f) % LORENZ_N;
+    const int comet_heads[4] = {
+        head_base,
+        (head_base + LORENZ_N / 4) % LORENZ_N,
+        (head_base + LORENZ_N / 2) % LORENZ_N,
+        (head_base + (3 * LORENZ_N) / 4) % LORENZ_N
+    };
+    const int trail_len = 420;
+
+    for (int i = 0; i < LORENZ_N; i++) {
+        float x0 = g_lorenz.x[i];
+        float y0 = g_lorenz.y[i];
+        float z0 = g_lorenz.z[i];
+
+        /* 3D rotation around Y then X */
+        float x1 = x0 * cry + z0 * sry;
+        float z1 = -x0 * sry + z0 * cry;
+        float y2 = y0 * crx - z1 * srx;
+        float z2 = y0 * srx + z1 * crx;
+
+        float persp = 4.6f / (4.6f - z2 * 0.72f);
+        int sc = (int)(cx + x1 * scale * aspect * persp + 0.5f);
+        int sr = (int)(cy - y2 * scale * persp + 0.5f);
+
+        /* 3D depth cue: front wing arcs brighter, back arcs softly dimmer */
+        float z_lit = 0.34f + 0.66f * ((z2 * 0.5f) + 0.5f);
+        if (z_lit < 0.22f) z_lit = 0.22f;
+        if (z_lit > 1.0f) z_lit = 1.0f;
+
+        /* Check distance behind the nearest racing neon comet head */
+        float comet_boost = 0.0f;
+        bool is_head = false;
+        for (int c_i = 0; c_i < 4; c_i++) {
+            int dist = comet_heads[c_i] - i;
+            if (dist < 0) dist += LORENZ_N;
+            if (dist < trail_len) {
+                float u = 1.0f - (float)dist / (float)trail_len;
+                float b = u * u;
+                if (b > comet_boost) comet_boost = b;
+                if (dist < 10) is_head = true;
+            }
+        }
+
+        /* Wing-based gradient: left wing vs right wing softly shifts between pri & sec LUT! */
+        float wing_mix = 0.5f + 0.5f * (x0 * 1.25f);
+        if (wing_mix < 0.0f) wing_mix = 0.0f;
+        if (wing_mix > 1.0f) wing_mix = 1.0f;
+
+        float lum = (0.24f + 0.36f * z_lit) + 0.65f * comet_boost;
+        if (lum > 1.0f) lum = 1.0f;
+
+        RGB col = lerp_rgb_f(lut_lookup(pri_lut, lum), lut_lookup(sec_lut, lum), wing_mix);
+        if (is_head) {
+            col = (RGB){242, 252, 255};
+        } else if (comet_boost > 0.55f) {
+            col = lerp_rgb_f(col, (RGB){235, 250, 255}, (comet_boost - 0.55f) * 1.4f);
+        }
+
+        char ch;
+        if (is_head) {
+            ch = '@';
+        } else if (comet_boost > 0.45f) {
+            ch = (comet_boost > 0.72f) ? '*' : '#';
+        } else {
+            /* Compute tiny local tangent for crisp directional ribbon strokes */
+            int ni = (i + 1 < LORENZ_N) ? (i + 1) : i;
+            float dx = g_lorenz.x[ni] - x0;
+            float dy = g_lorenz.y[ni] - y0;
+            float tdx = dx * cry + (g_lorenz.z[ni] - z0) * sry;
+            if (lum < 0.38f) ch = '.';
+            else if (fabsf(tdx) > fabsf(dy) * 1.8f) ch = '-';
+            else if (fabsf(dy) > fabsf(tdx) * 1.8f) ch = '|';
+            else ch = (tdx * dy > 0.0f) ? '/' : '\\';
+        }
+
+        plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col,
+                 is_head ? 1.20f : (0.35f + 0.65f * lum));
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, const EarthCache *earth_cache,
                            const GmsCache *gms_cache,
@@ -2919,6 +3097,8 @@ static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
         generate_amber_eye(cells, lum_buf, cols, rows, elapsed);
     } else if (scene_id == SCENE_DYSON) {
         generate_dyson_swarm(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_LORENZ) {
+        generate_lorenz_butterfly(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }

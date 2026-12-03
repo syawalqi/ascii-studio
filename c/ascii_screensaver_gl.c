@@ -328,6 +328,7 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "gms") == 0) forced_scene = SCENE_GMS;
             else if (strcmp(s, "eye") == 0) forced_scene = SCENE_EYE;
             else if (strcmp(s, "dyson") == 0) forced_scene = SCENE_DYSON;
+            else if (strcmp(s, "lorenz") == 0 || strcmp(s, "butterfly") == 0) forced_scene = SCENE_LORENZ;
             else forced_scene = -1;
         }
     }
