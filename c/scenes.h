@@ -207,6 +207,22 @@ static inline RGB lerp_rgb_f(RGB a, RGB b, float t) {
     return out;
 }
 
+/* Blend a 256-entry palette once per frame (~1 microsecond!) for zero-overhead smooth color shifts. */
+static void blend_lut_cycle(RGB dst[256], const RGB *const *luts, int count, float phase) {
+    float f = fmodf(phase, (float)count);
+    if (f < 0.0f) f += (float)count;
+    int i0 = (int)f;
+    int i1 = (i0 + 1) % count;
+    float frac = f - (float)i0;
+    /* Smooth linger-then-glide curve so each color rests cleanly before shifting */
+    frac = frac * frac * (3.0f - 2.0f * frac);
+    const RGB *a = luts[i0];
+    const RGB *b = luts[i1];
+    for (int i = 0; i < 256; i++) {
+        dst[i] = lerp_rgb_f(a[i], b[i], frac);
+    }
+}
+
 static inline void plot_max(Cell *cells, float *lum_buf, int cols, int rows,
                             int c, int r, char ch, RGB rgb, float lum) {
     if ((unsigned)c < (unsigned)cols && (unsigned)r < (unsigned)rows) {
@@ -236,6 +252,13 @@ static inline void clear_grid(Cell *cells, float *lum_buf, int total) {
 static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
                                double t, double tilt_deg) {
     clear_grid(cells, lum_buf, cols * rows);
+
+    /* Deep-sea comb-jelly bioluminescent palette shift (~1 palette every ~7s) */
+    const RGB *const jf_pri_list[4] = {CYAN_LUT, FERN_LUT, SAKURA_LUT, CYAN_LUT};
+    const RGB *const jf_sec_list[4] = {VIOLET_LUT, CYAN_LUT, KOI_GOLD_LUT, VIOLET_LUT};
+    RGB jf_pri[256], jf_sec[256];
+    blend_lut_cycle(jf_pri, jf_pri_list, 4, (float)(t * 0.085));
+    blend_lut_cycle(jf_sec, jf_sec_list, 4, (float)(t * 0.085));
 
     const double cx = cols * 0.50;
     const double cy = rows * 0.38;
@@ -303,8 +326,8 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
             if (is_bead) {
                 double lum = 0.55 + 0.45 * fade;
                 if (lum > 1.0) lum = 1.0;
-                RGB col = sample_stops((ti % 3 == 0) ? VIOLET_STOPS : CYAN_STOPS, 6,
-                                       lum + 0.15 > 1.0 ? 1.0 : lum + 0.15);
+                RGB col = lut_lookup((ti % 3 == 0) ? jf_sec : jf_pri,
+                                     (float)(lum + 0.15 > 1.0 ? 1.0 : lum + 0.15));
                 plot_max(cells, lum_buf, cols, rows, sc, sr,
                          (lum > 0.72) ? '*' : 'o', col, (float)lum);
             } else {
@@ -312,7 +335,7 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
                 if (lum < 0.08) continue;
                 double slope = cos(ang);
                 char ch = (slope < -0.35) ? '/' : ((slope > 0.35) ? '\\' : ((lum > 0.40) ? '|' : ':'));
-                RGB col = sample_stops((ti % 2 == 0) ? CYAN_STOPS : VIOLET_STOPS, 6, lum);
+                RGB col = lut_lookup((ti % 2 == 0) ? jf_pri : jf_sec, (float)lum);
                 plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)lum);
             }
         }
@@ -358,8 +381,8 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
                 if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
                 char ch = JF_RAMP[r_idx];
 
-                RGB c_vio = lut_lookup(VIOLET_LUT, (float)lum);
-                RGB c_cya = lut_lookup(CYAN_LUT, (float)lum);
+                RGB c_vio = lut_lookup(jf_sec, (float)lum);
+                RGB c_cya = lut_lookup(jf_pri, (float)lum);
                 float mix = (float)(frac * 0.85 + fabs(u_w) * 0.25);
                 RGB col = lerp_rgb_f(c_vio, c_cya, mix);
                 plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, (float)lum);
@@ -447,8 +470,8 @@ static void generate_jellyfish(Cell *cells, float *lum_buf, int cols, int rows,
                 ch = JF_RAMP[r_idx];
             }
 
-            RGB c_cyan = lut_lookup(CYAN_LUT, lum);
-            RGB c_vio = lut_lookup(VIOLET_LUT, lum + 0.1f);
+            RGB c_cyan = lut_lookup(jf_pri, lum);
+            RGB c_vio = lut_lookup(jf_sec, lum + 0.1f);
             float vio_mix = core_glow * 1.15f - fresnel * 0.45f;
             RGB col_rgb = lerp_rgb_f(c_cyan, c_vio, vio_mix);
 
@@ -717,7 +740,11 @@ static void generate_blackhole_fast(Cell *cells, const BhCache *cache,
         dst->b = (uint8_t)(st->b * b);
     }
 
-    /* 2. Active Black Hole pixels only (pure sinf/cosf + multiply-adds!). */
+    /* 2. Active Black Hole pixels: smoothly breathes Blue Quasar -> Interstellar Gold -> UV Violet! */
+    const RGB *const bh_luts[3] = {cache->lut, KOI_GOLD_LUT, VIOLET_LUT};
+    RGB bh_active[256];
+    blend_lut_cycle(bh_active, bh_luts, 3, t * 0.105f);
+
     const float t_08 = t * 0.8f;
     const float t_12 = t * 1.2f;
     const float t_40 = t * 4.0f;
@@ -788,7 +815,7 @@ static void generate_blackhole_fast(Cell *cells, const BhCache *cache,
         int lut_idx = (int)(lum * 255.0f);
         if (lut_idx < 0) lut_idx = 0;
         if (lut_idx > 255) lut_idx = 255;
-        RGB col = cache->lut[lut_idx];
+        RGB col = bh_active[lut_idx];
 
         Cell *dst = &cells[px->idx];
         dst->ch = ch;
@@ -1554,6 +1581,11 @@ static void banner_draw_rope(Cell *cells, float *lum_buf, int cols, int rows,
 static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, double t) {
     clear_grid(cells, lum_buf, cols * rows);
 
+    /* Flowing silk banner & ocean reflection shift: Sapphire Blue -> Violet -> Emerald -> Sakura Rose */
+    const RGB *const bn_luts[4] = {CYAN_LUT, VIOLET_LUT, FERN_LUT, SAKURA_LUT};
+    RGB bn_lut[256];
+    blend_lut_cycle(bn_lut, bn_luts, 4, (float)(t * 0.145));
+
     const double aspect = g_aspect;
     const int horizon = (int)(rows * 0.70);
     const double sea_h = (double)(rows - horizon);
@@ -1708,7 +1740,7 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
                 if (lum > 0.88f) lum = 0.88f;
                 char ch = (lum > 0.58f) ? '=' : ((lum > 0.36f) ? '-' : '.');
                 plot_max(cells, lum_buf, cols, rows, c, r, ch,
-                         lut_lookup(CYAN_LUT, lum), 0.56f * lum);
+                         lut_lookup(bn_lut, lum), 0.56f * lum);
             } else if (w > 0.52f) {
                 float lum = (w - 0.50f) * 1.55f * (0.35f + 0.65f * depth);
                 if (lum < 0.12f) lum = 0.12f;
@@ -1730,7 +1762,7 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             if ((unsigned)r >= (unsigned)rows) continue;
             if (r == top_r) {
                 float lit = (float)(0.42 + 0.35 * (1.0 - u));
-                RGB rim = lerp_rgb_f(silver_col(lit), lut_lookup(CYAN_LUT, 0.62f), 0.28f);
+                RGB rim = lerp_rgb_f(silver_col(lit), lut_lookup(bn_lut, 0.62f), 0.28f);
                 plot_max(cells, lum_buf, cols, rows, c, r, (c % 2 == 0) ? '_' : '~', rim, 0.82f);
             } else if (((c + r * 3) % 3) == 0) {
                 float lit = (float)(0.14 + 0.16 * (1.0 - (double)(r - top_r) / (double)(bot_r - top_r + 1)));
@@ -1858,9 +1890,9 @@ static void generate_bonsai(Cell *cells, float *lum_buf, int cols, int rows, dou
             else if (lum > 0.36f) ch = ':';
             else ch = '.';
 
-            RGB col = lut_lookup(CYAN_LUT, lum);
+            RGB col = lut_lookup(bn_lut, lum);
             if (lum > 0.86f) {
-                col = lerp_rgb_f(col, (RGB){226, 246, 255}, (lum - 0.86f) * 5.0f);
+                col = lerp_rgb_f(col, (RGB){240, 248, 255}, (lum - 0.86f) * 5.0f);
             }
             plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.90f + 0.15f * lum);
         }
@@ -1879,7 +1911,7 @@ static inline char fern_dir_ch(double c, double s) {
 }
 
 static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
-                      double base_y, double aspect,
+                      double base_y, double aspect, const RGB fern_lut[256],
                       double x, double y, double ang, double len, double curl,
                       double side, int depth, double growth, double tip_boost) {
     int steps = (int)(len * (depth ? 1.85 : 2.15));
@@ -1902,11 +1934,11 @@ static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
             float stem_lum = (float)(0.42 + 0.42 * u + (tip ? 0.16 : 0.0));
             if (stem_lum > 1.0f) stem_lum = 1.0f;
             plot_max(cells, lum_buf, cols, rows, sc, sr, fern_dir_ch(c, s),
-                     lut_lookup(FERN_LUT, stem_lum), stem_lum + 0.15f);
+                     lut_lookup(fern_lut, stem_lum), stem_lum + 0.15f);
             /* Slight stem thickness near the base */
             if (u < 0.45) {
                 plot_max(cells, lum_buf, cols, rows, sc + 1, sr, fern_dir_ch(c, s),
-                         lut_lookup(FERN_LUT, stem_lum * 0.85f), stem_lum);
+                         lut_lookup(fern_lut, stem_lum * 0.85f), stem_lum);
             }
             if (u > 0.07 && u < 0.97 && (i % 2 == 0)) {
                 alt = -alt;
@@ -1914,7 +1946,7 @@ static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
                 if (env > 1.0) env = 1.0;
                 double pl = len * 0.44 * env * pow(1.0 - u, 0.88);
                 if (pl > 1.0) {
-                    fern_walk(cells, lum_buf, cols, rows, base_y, aspect,
+                    fern_walk(cells, lum_buf, cols, rows, base_y, aspect, fern_lut,
                               x, y, ang + alt * 1.24, pl, curl * 0.85,
                               (alt > 0.0 ? -1.0 : 1.0) * side, 1, growth, u);
                 }
@@ -1923,7 +1955,7 @@ static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
             double w = (1.0 - u) * (len * 0.21 < 2.2 ? len * 0.21 : 2.2);
             float lum = (float)(0.34 + tip_boost * 0.32 + (1.0 - u) * 0.16 + (tip ? 0.24 : 0.0) + (1.0 - growth) * 0.22);
             if (lum > 1.0f) lum = 1.0f;
-            RGB col = lut_lookup(FERN_LUT, lum);
+            RGB col = lut_lookup(fern_lut, lum);
             plot_max(cells, lum_buf, cols, rows, sc, sr, fern_dir_ch(c, s), col, lum);
 
             if (w > 0.30) {
@@ -1933,7 +1965,7 @@ static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
                     double d = (double)q * 0.5;
                     if (d > w + 0.15) break;
                     float flum = lum * (float)(1.0 - 0.30 * (d / (w + 0.2)));
-                    RGB fcol = lut_lookup(FERN_LUT, flum);
+                    RGB fcol = lut_lookup(fern_lut, flum);
                     char ch = (d < w * 0.55) ? (JF_RAMP[14 + (q & 3)]) : ':';
                     int sc1 = (int)llround((x + nx * d * 0.62 + c * d * 0.24) * aspect);
                     int sr1 = (int)llround(base_y - (y + ny * d * 0.62 + s * d * 0.24));
@@ -1950,6 +1982,11 @@ static void fern_walk(Cell *cells, float *lum_buf, int cols, int rows,
 static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, double t) {
     clear_grid(cells, lum_buf, cols * rows);
 
+    /* Seasonal/twilight bioluminescent fern shift: Emerald -> Cyan -> Autumn Gold -> Nightshade Violet */
+    const RGB *const fn_luts[4] = {FERN_LUT, CYAN_LUT, KOI_GOLD_LUT, VIOLET_LUT};
+    RGB fn_lut[256];
+    blend_lut_cycle(fn_lut, fn_luts, 4, (float)(t * 0.15));
+
     const double aspect = g_aspect;
     const double base_y = rows - 4.0;
     const double world_w = (double)cols / aspect;
@@ -1965,7 +2002,7 @@ static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, doubl
         double tw = 0.5 + 0.5 * sin(t * 1.6 + i * 1.2);
         if (tw < 0.38) continue;
         float b = (float)(0.25 + 0.60 * tw);
-        RGB col = (i % 3 != 0) ? lut_lookup(FERN_LUT, 0.55f + 0.45f * b)
+        RGB col = (i % 3 != 0) ? lut_lookup(fn_lut, 0.55f + 0.45f * b)
                                : (RGB){(uint8_t)(210 * b), (uint8_t)(248 * b), (uint8_t)(135 * b)};
         char ch = (tw > 0.90) ? '*' : ((tw > 0.68) ? '+' : '.');
         plot_max(cells, lum_buf, cols, rows, px, py, ch, col, 0.35f * b);
@@ -1999,7 +2036,7 @@ static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, doubl
         double len = h_scale * f_len[fi] * (0.28 + 0.72 * G);
         double curl = 7.2 * pow(1.0 - G, 1.35) + 0.42;
         double sway = sin(t * 0.95 + f_lag[fi] * 0.7) * 0.065;
-        fern_walk(cells, lum_buf, cols, rows, base_y, aspect,
+        fern_walk(cells, lum_buf, cols, rows, base_y, aspect, fn_lut,
                   world_w * fx_norm[fi], 0.0, f_ang[fi] + sway, len, curl, f_side[fi], 0, G, 0.0);
     }
 
@@ -2014,7 +2051,7 @@ static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, doubl
         float lum = (float)(0.20 + 0.42 * fade * n);
         char ch = (n > 0.65) ? ',' : ((n > 0.35) ? '_' : '.');
         plot_max(cells, lum_buf, cols, rows, c, (int)base_y + 1, ch,
-                 lut_lookup(FERN_LUT, lum), 0.50f * lum);
+                 lut_lookup(fn_lut, lum), 0.50f * lum);
     }
 }
 
@@ -2233,15 +2270,19 @@ static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
         lum_buf[st->idx] = 0.25f * b;
     }
 
-    /* 14-second choreographed cycle:
-     *   0.0 .. 3.4s : Stardust Swarm Assembly (curved spiral convergence into GMS)
-     *   3.4 .. 11.4s: Living Plasma Emblem + Glowing Orbiting Light Rings
-     *  11.4 .. 14.0s: Graceful Stardust Scatter back into the cosmos */
-    const float cycle = fmodf(ft, 14.0f);
+    /* 9.6-second choreographed cycle (2 clean assemblies per 20s hold) + smooth palette shift! */
+    const float gms_period = 9.6f;
+    const float cycle = fmodf(ft, gms_period);
+    const RGB *const gms_pri_luts[4] = {CYAN_LUT, FERN_LUT, KOI_GOLD_LUT, SAKURA_LUT};
+    const RGB *const gms_sec_luts[4] = {VIOLET_LUT, KOI_GOLD_LUT, KOI_RUBY_LUT, CYAN_LUT};
+    RGB gms_pri[256], gms_sec[256];
+    blend_lut_cycle(gms_pri, gms_pri_luts, 4, ft * 0.16f);
+    blend_lut_cycle(gms_sec, gms_sec_luts, 4, ft * 0.16f);
+
     float ring_alpha = 0.0f;
-    if (cycle >= 2.2f && cycle <= 12.2f) {
-        float fade_in  = (cycle - 2.2f) / 1.4f;
-        float fade_out = (12.2f - cycle) / 1.4f;
+    if (cycle >= 1.8f && cycle <= 8.2f) {
+        float fade_in  = (cycle - 1.8f) / 1.1f;
+        float fade_out = (8.2f - cycle) / 1.1f;
         ring_alpha = fade_in < fade_out ? fade_in : fade_out;
         if (ring_alpha > 1.0f) ring_alpha = 1.0f;
         if (ring_alpha < 0.0f) ring_alpha = 0.0f;
@@ -2274,7 +2315,7 @@ static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
                 int sc = (int)(cx + ox * ct - oy * st * aspect + 0.5f);
                 int sr = (int)(cy + (ox * st) / aspect + oy * ct + 0.5f);
                 char ch = (comet > 0.65f) ? '*' : ((lum > 0.45f) ? '~' : ((k % 2 == 0) ? '-' : '.'));
-                RGB col = lut_lookup((ri == 0) ? CYAN_LUT : VIOLET_LUT, lum > 1.0f ? 1.0f : lum);
+                RGB col = lut_lookup((ri == 0) ? gms_pri : gms_sec, lum > 1.0f ? 1.0f : lum);
                 plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.55f * lum);
             }
         }
@@ -2283,23 +2324,23 @@ static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
     /* 3. GMS Stardust Assembly -> Living Plasma Emblem! */
     const int n = gc->count;
     const GmsParticle *pts = gc->pts;
-    /* Brief bright ignition flash right as the emblem finishes locking in (~3.2s) */
-    float flash_d = (cycle - 3.25f) * 2.2f;
+    /* Brief bright ignition flash right as the emblem finishes locking in (~2.7s) */
+    float flash_d = (cycle - 2.75f) * 2.4f;
     float flash = expf(-(flash_d * flash_d)) * 0.35f;
 
     for (int i = 0; i < n; i++) {
         const GmsParticle *p = &pts[i];
 
         float assemble = 1.0f; /* 0 = scattered stardust, 1 = locked in GMS */
-        if (cycle < 3.6f) {
-            float u = (cycle - p->delay * 2.4f) / 2.35f;
+        if (cycle < 3.0f) {
+            float u = (cycle - p->delay * 2.0f) / 1.95f;
             if (u < 0.0f) u = 0.0f;
             if (u > 1.0f) u = 1.0f;
             /* Smooth cubic ease-out snap into place */
             float inv = 1.0f - u;
             assemble = 1.0f - inv * inv * inv;
-        } else if (cycle > 11.2f) {
-            float u = (cycle - 11.2f - p->delay * 1.8f) / 2.1f;
+        } else if (cycle > 7.6f) {
+            float u = (cycle - 7.6f - p->delay * 1.5f) / 1.7f;
             if (u < 0.0f) u = 0.0f;
             if (u > 1.0f) u = 1.0f;
             assemble = 1.0f - u * u;
@@ -2328,13 +2369,13 @@ static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
             /* In-flight glowing stardust spark! */
             float spark = 0.40f + 0.58f * (0.5f + 0.5f * sinf(ft * 5.0f + p->phase));
             char ch = (assemble > 0.65f) ? '+' : ((i % 5 == 0) ? '*' : '.');
-            RGB col = lerp_rgb_f(lut_lookup(CYAN_LUT, spark), lut_lookup(VIOLET_LUT, spark),
+            RGB col = lerp_rgb_f(lut_lookup(gms_pri, spark), lut_lookup(gms_sec, spark),
                                  0.5f + 0.5f * sinf(p->phase + ft));
             plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.85f * spark);
             continue;
         }
 
-        /* Locked Living Plasma Emblem: flowing cyan-emerald-violet waves + crisp glowing bevel rim! */
+        /* Locked Living Plasma Emblem: flowing shifting waves + crisp glowing bevel rim! */
         float w1 = 0.5f + 0.5f * sinf(p->tx * 0.055f - ft * 2.1f + sinf(p->ty * 0.09f + ft * 0.8f));
         float w2 = 0.5f + 0.5f * cosf(p->tx * 0.035f + p->ty * 0.11f + ft * 1.4f);
         float plasma = 0.55f * w1 + 0.45f * w2;
@@ -2344,8 +2385,8 @@ static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
         float lum = 0.28f + 0.46f * plasma + bevel + flash;
         if (lum > 1.0f) lum = 1.0f;
 
-        RGB c_cya = lut_lookup(CYAN_LUT, lum);
-        RGB c_vio = lut_lookup(VIOLET_LUT, lum);
+        RGB c_cya = lut_lookup(gms_pri, lum);
+        RGB c_vio = lut_lookup(gms_sec, lum);
         float vio_mix = (1.0f - p->edge * 0.75f) * (0.18f + 0.68f * w2);
         RGB col = lerp_rgb_f(c_cya, c_vio, vio_mix);
         /* Ice-white core glint on the sharpest bevel rim */
