@@ -2381,13 +2381,13 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
     const float eye_ry = eye_rx * 0.46f;
     const float iris_r = eye_ry * 0.86f;
 
-    /* 1. Lifelike FULL blink every 5.8s (100% shut hold at peak + iris color switch while shut!) */
-    const float blink_period = 5.8f;
-    const float t_shift = ft + 1.5f;
+    /* 1. Lifelike FULL blink every 3.4s (100% shut hold + iris color switch while shut!) */
+    const float blink_period = 3.4f;
+    const float t_shift = ft + 1.1f;
     float b_cyc = fmodf(t_shift, blink_period);
     float blink = 0.0f;
-    if (b_cyc > 5.26f) {
-        float u = (b_cyc - 5.26f) / 0.54f; /* 0..1 */
+    if (b_cyc > 2.92f) {
+        float u = (b_cyc - 2.92f) / 0.48f; /* 0..1 */
         if (u < 0.40f) {
             float k = u / 0.40f;
             blink = k * k * (3.0f - 2.0f * k);
@@ -2402,7 +2402,7 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
     float open_amt = 1.0f - blink;
 
     /* Switch iris palette cleanly at the exact midpoint of each full blink (while 100% shut!) */
-    int color_idx = (int)floorf((t_shift + 0.28f) / blink_period) % 5;
+    int color_idx = (int)floorf((t_shift + 0.24f) / blink_period) % 5;
     if (color_idx < 0) color_idx += 5;
     const RGB *iris_lut = (color_idx == 0) ? KOI_GOLD_LUT
                         : (color_idx == 1) ? CYAN_LUT
