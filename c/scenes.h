@@ -35,7 +35,8 @@ enum SceneId {
     SCENE_BONSAI = 4,
     SCENE_FERN = 5,
     SCENE_GMS = 6,
-    SCENE_COUNT = 7
+    SCENE_EYE = 7,
+    SCENE_COUNT = 8
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -2361,6 +2362,278 @@ static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
     }
 }
 
+/* ============================================================================
+ * Scene 8: Glowing Amber-Gold Eye (Radial Iris + Glancing Gaze + Lifelike Blink)
+ * ============================================================================ */
+
+static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, double t) {
+    clear_grid(cells, lum_buf, cols * rows);
+
+    const float cx = (float)cols * 0.50f;
+    const float cy = (float)rows * 0.50f;
+    const float aspect = (float)g_aspect;
+    const float ft = (float)t;
+
+    /* Almond eye dimensions (true circular iris inside an expressive almond aperture) */
+    float r1 = (float)rows * 0.52f;
+    float r2 = ((float)cols / aspect) * 0.38f;
+    const float eye_rx = r1 < r2 ? r1 : r2;
+    const float eye_ry = eye_rx * 0.46f;
+    const float iris_r = eye_ry * 0.86f;
+
+    /* 1. Lifelike blink curve every 5.8s (0.0 = wide open, 1.0 = fully closed) */
+    float b_cyc = fmodf(ft + 1.5f, 5.8f);
+    float blink = 0.0f;
+    if (b_cyc > 5.32f) {
+        float u = (b_cyc - 5.32f) / 0.48f; /* 0..1 */
+        float tri = (u < 0.45f) ? (u / 0.45f) : ((1.0f - u) / 0.55f);
+        if (tri < 0.0f) tri = 0.0f;
+        blink = tri * tri * (3.0f - 2.0f * tri);
+    }
+    float open_amt = 1.0f - blink * 0.98f;
+
+    /* 2. Smooth organic glancing gaze (subtle pauses + graceful saccades) */
+    float gx = 0.24f * sinf(ft * 0.42f) + 0.12f * sinf(ft * 0.95f + 1.2f);
+    float gy = 0.09f * sinf(ft * 0.63f + 0.5f);
+    /* Clamp gaze smoothly */
+    if (gx > 0.32f) gx = 0.32f;
+    if (gx < -0.32f) gx = -0.32f;
+    if (gy > 0.12f) gy = 0.12f;
+    if (gy < -0.12f) gy = -0.12f;
+
+    const float iris_cx = gx * eye_rx * 0.72f;
+    const float iris_cy = gy * eye_ry * 0.65f;
+
+    /* Organic pupil dilation (breathes gently around ~0.34 of iris radius) */
+    const float pupil_r = 0.33f + 0.06f * sinf(ft * 0.85f) + 0.025f * cosf(ft * 1.9f);
+
+    /* Subtle drifting amber dust motes in pitch-black negative space */
+    for (int i = 0; i < 65; i++) {
+        int px = (int)((((i * 137 + 19) % 997) / 997.0) * cols);
+        int py = (int)((((i * 83 + 31) % 991) / 991.0) * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        float tw = 0.5f + 0.5f * sinf(ft * 1.1f + (float)i * 1.3f);
+        if (tw < 0.45f) continue;
+        float b = 0.18f + 0.38f * tw;
+        RGB col = lut_lookup(KOI_GOLD_LUT, 0.35f + 0.45f * b);
+        col.r = (uint8_t)(col.r * b); col.g = (uint8_t)(col.g * b); col.b = (uint8_t)(col.b * b);
+        plot_max(cells, lum_buf, cols, rows, px, py, (tw > 0.90f) ? '+' : '.', col, 0.15f * b);
+    }
+
+    /* 3. Tight bounding box over the almond eye + lid contours + eyelashes */
+    int r_pad = (int)(eye_ry * 1.48f) + 3;
+    int c_pad = (int)(eye_rx * aspect * 1.16f) + 3;
+    int r0 = (int)cy - r_pad; if (r0 < 0) r0 = 0;
+    int r1_i = (int)cy + r_pad; if (r1_i >= rows) r1_i = rows - 1;
+    int c0 = (int)cx - c_pad; if (c0 < 0) c0 = 0;
+    int c1_i = (int)cx + c_pad; if (c1_i >= cols) c1_i = cols - 1;
+
+    const float inv_aspect = 1.0f / aspect;
+    const float inv_erx = 1.0f / (eye_rx > 1.0f ? eye_rx : 1.0f);
+    const float inv_ir = 1.0f / (iris_r > 1.0f ? iris_r : 1.0f);
+
+    for (int row = r0; row <= r1_i; row++) {
+        float dy = ((float)row + 0.5f) - cy;
+        int row_off = row * cols;
+
+        for (int col = c0; col <= c1_i; col++) {
+            float dx = (((float)col + 0.5f) - cx) * inv_aspect;
+            float xn = dx * inv_erx;
+            float ax = fabsf(xn);
+            if (ax > 1.04f) continue;
+
+            /* Smooth almond eyelid curves (upper lid sweeps down further during blink!) */
+            float arch = powf(1.0f - (ax > 1.0f ? 1.0f : ax * ax), 0.78f);
+            /* Upper lid closes from -eye_ry down to +0.18*eye_ry; lower lid meets it */
+            float y_close = 0.16f * eye_ry * arch;
+            float y_top_open = -eye_ry * arch * (1.0f + 0.08f * xn);
+            float y_bot_open =  eye_ry * 0.88f * arch * (1.0f - 0.05f * xn);
+
+            float y_top = y_top_open + (y_close - y_top_open) * (1.0f - open_amt);
+            float y_bot = y_bot_open + (y_close - y_bot_open) * (1.0f - open_amt) * 0.55f;
+
+            /* A. Sleek thin eyelid contour lines & subtle upper lid crease */
+            float d_top = fabsf(dy - y_top);
+            float d_bot = fabsf(dy - y_bot);
+            float lid_thick = eye_ry * 0.030f;
+            if (lid_thick < 0.55f) lid_thick = 0.55f;
+
+            if (ax <= 1.02f && (d_top < lid_thick || d_bot < lid_thick * 0.80f)) {
+                float edge_fade = 1.0f - 0.55f * ax * ax;
+                float is_top = (d_top <= d_bot) ? 1.0f : 0.65f;
+                float lum = (0.38f + 0.48f * edge_fade) * is_top;
+                RGB lid_c = lerp_rgb_f(lut_lookup(KOI_GOLD_LUT, lum * 0.85f),
+                                       (RGB){235, 215, 185}, 0.28f);
+                char ch;
+                if (ax < 0.25f) ch = '=';
+                else if (d_top <= d_bot) ch = (xn < 0.0f) ? '/' : '\\';
+                else ch = (xn < 0.0f) ? '\\' : '/';
+                int idx = row_off + col;
+                cells[idx].ch = ch;
+                cells[idx].r = lid_c.r; cells[idx].g = lid_c.g; cells[idx].b = lid_c.b;
+                lum_buf[idx] = 0.95f;
+                continue;
+            }
+
+            /* Subtle upper eyelid fold/crease floating just above the open upper lid */
+            float y_crease = y_top_open - eye_ry * 0.22f * arch - blink * eye_ry * 0.12f;
+            if (ax < 0.88f && fabsf(dy - y_crease) < lid_thick * 0.65f) {
+                float cf = (1.0f - ax / 0.88f) * 0.34f;
+                RGB cc = lut_lookup(KOI_GOLD_LUT, cf);
+                int idx = row_off + col;
+                cells[idx].ch = (ax < 0.35f) ? '-' : '.';
+                cells[idx].r = cc.r; cells[idx].g = cc.g; cells[idx].b = cc.b;
+                lum_buf[idx] = 0.40f;
+                continue;
+            }
+
+            /* Outside the open almond eye aperture -> pitch black */
+            if (ax > 1.0f || dy < y_top || dy > y_bot) continue;
+
+            /* Inside the eye! Compute upper eyelid shadow (key to 3D realism!) */
+            float dist_from_top = (dy - y_top) / (eye_ry * 0.34f + 0.001f);
+            float lid_shadow = (dist_from_top < 1.0f) ? (0.32f + 0.68f * dist_from_top) : 1.0f;
+
+            /* Coordinates relative to the moving circular iris center */
+            float ix = (dx - iris_cx) * inv_ir;
+            float iy = (dy - iris_cy) * inv_ir;
+            float ir = sqrtf(ix * ix + iy * iy);
+
+            /* B. Crisp curved cornea specular catchlights (over both iris and pupil!) */
+            float cl1_x = ix + 0.28f;
+            float cl1_y = iy + 0.30f;
+            float cl1 = expf(-(cl1_x * cl1_x * 26.0f + cl1_y * cl1_y * 34.0f));
+            float cl2_x = ix - 0.34f;
+            float cl2_y = iy - 0.24f;
+            float cl2 = expf(-(cl2_x * cl2_x * 95.0f + cl2_y * cl2_y * 95.0f)) * 0.72f;
+            float catchlight = cl1 > cl2 ? cl1 : cl2;
+
+            if (catchlight > 0.42f && ir < 0.96f) {
+                float lum = 0.75f + 0.25f * catchlight;
+                int idx = row_off + col;
+                cells[idx].ch = (catchlight > 0.72f) ? '@' : '*';
+                cells[idx].r = (uint8_t)(242 + 13 * lum);
+                cells[idx].g = (uint8_t)(246 + 9 * lum);
+                cells[idx].b = 255;
+                lum_buf[idx] = 1.05f;
+                continue;
+            }
+
+            /* C. Pitch-black dilating pupil */
+            if (ir < pupil_r) {
+                /* Ultra-faint warm amber reflection deep at the pupil edge */
+                if (ir > pupil_r - 0.045f) {
+                    RGB pcol = lut_lookup(KOI_GOLD_LUT, 0.22f);
+                    int idx = row_off + col;
+                    cells[idx].ch = '.';
+                    cells[idx].r = pcol.r; cells[idx].g = pcol.g; cells[idx].b = pcol.b;
+                    lum_buf[idx] = 0.25f;
+                }
+                continue;
+            }
+
+            /* D. Molten Amber-Gold Radial Iris! */
+            if (ir <= 1.0f) {
+                float ang = atan2f(iy, ix);
+                float r_norm = (ir - pupil_r) / (1.0f - pupil_r + 0.001f); /* 0 = pupil edge, 1 = limbus */
+
+                /* Intricate striated radial iris fibers (micro-shimmering organically!) */
+                float wobble = 0.12f * sinf(ang * 7.0f + ft * 0.35f);
+                float f1 = 0.5f + 0.5f * sinf(ang * 28.0f + wobble * 6.0f + r_norm * 3.5f);
+                float f2 = 0.5f + 0.5f * cosf(ang * 54.0f - r_norm * 7.0f - ft * 0.25f);
+                float f3 = 0.5f + 0.5f * sinf(ang * 13.0f + r_norm * 5.0f);
+                float fibers = 0.30f + 0.40f * f1 + 0.20f * f2 + 0.10f * f3;
+
+                /* Glowing inner collarette ring hugging the pupil */
+                float col_d = (r_norm - 0.18f) * 6.5f;
+                float collarette = expf(-(col_d * col_d)) * 0.42f;
+
+                /* Dark outer limbal ring framing the golden iris */
+                float limbus = (r_norm > 0.80f) ? (1.0f - ((r_norm - 0.80f) / 0.20f) * 0.78f) : 1.0f;
+
+                /* Lower-right caustic light bounce inside the curved translucent iris! */
+                float caustic = 0.72f + 0.32f * (0.45f * ix + 0.55f * iy);
+                if (caustic < 0.45f) caustic = 0.45f;
+
+                float lum = (fibers * 0.96f + collarette * 1.15f) * limbus * caustic * lid_shadow;
+                if (lum < 0.08f) continue;
+                if (lum > 1.0f) lum = 1.0f;
+
+                /* Pure molten honey-amber & sunlit gold with only a hint of deep bronze at the limbus */
+                RGB c_gold = lut_lookup(KOI_GOLD_LUT, lum);
+                RGB c_ruby = lut_lookup(KOI_RUBY_LUT, lum * 0.85f);
+                float amber_mix = (r_norm > 0.78f) ? 0.22f : (collarette * 0.18f);
+                RGB col_rgb = lerp_rgb_f(c_gold, c_ruby, amber_mix);
+
+                /* Directional radial stroke accents on bright outer fibers */
+                char ch;
+                if (r_norm > 0.28f && r_norm < 0.78f && f1 > 0.82f) {
+                    float a_n = fmodf(fmodf(ang, (float)M_PI) + (float)M_PI, (float)M_PI);
+                    if (a_n < 0.39f || a_n >= 2.75f) ch = '-';
+                    else if (a_n < 1.18f) ch = '\\';
+                    else if (a_n < 1.96f) ch = '|';
+                    else ch = '/';
+                } else {
+                    int jitter = (col * 13 + row * 29) & 1;
+                    int r_idx = (int)(lum * (float)JF_RAMP_MAX) - jitter;
+                    if (r_idx < 1) r_idx = 1;
+                    if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                    ch = JF_RAMP[r_idx];
+                }
+
+                int idx = row_off + col;
+                cells[idx].ch = ch;
+                cells[idx].r = col_rgb.r; cells[idx].g = col_rgb.g; cells[idx].b = col_rgb.b;
+                lum_buf[idx] = 0.85f + 0.15f * lum;
+                continue;
+            }
+
+            /* E. Moody 3D-curved dark-silver sclera (fades cleanly into corner shadows) */
+            float sx = dx / (eye_rx * 1.05f);
+            float sy = dy / (eye_ry * 1.15f);
+            float sphere_z = sqrtf(clampd(1.0 - (double)(sx * sx * 0.75f + sy * sy * 0.55f), 0.0, 1.0));
+            float sclera_lum = (0.10f + 0.24f * sphere_z) * lid_shadow;
+            if (sclera_lum < 0.08f) continue;
+
+            /* Subtle warm amber glow bleeding slightly onto the sclera right beside the iris */
+            float iris_bleed = expf(-((ir - 1.0f) * 4.5f) * ((ir - 1.0f) * 4.5f)) * 0.25f;
+            RGB sc_col = silver_col(sclera_lum);
+            if (iris_bleed > 0.04f) {
+                sc_col = lerp_rgb_f(sc_col, lut_lookup(KOI_GOLD_LUT, 0.55f), iris_bleed);
+            }
+            int idx = row_off + col;
+            cells[idx].ch = (sclera_lum > 0.24f) ? ':' : '.';
+            cells[idx].r = sc_col.r; cells[idx].g = sc_col.g; cells[idx].b = sc_col.b;
+            lum_buf[idx] = 0.35f * sclera_lum;
+        }
+    }
+
+    /* 4. Delicate Sweeping Upper Eyelashes arcing gracefully above the upper lid! */
+    for (int li = -8; li <= 8; li++) {
+        float xn = (float)li / 9.2f;
+        float ax = fabsf(xn);
+        float arch = powf(1.0f - ax * ax, 0.78f);
+        float y_close = 0.16f * eye_ry * arch;
+        float y_top_open = -eye_ry * arch * (1.0f + 0.08f * xn);
+        float y0 = cy + y_top_open + (y_close - y_top_open) * (1.0f - open_amt);
+        float x0 = cx + xn * eye_rx * aspect;
+
+        float lash_len = eye_ry * (0.20f + 0.18f * (1.0f - ax * 0.6f)) * (0.35f + 0.65f * open_amt);
+        float ang = -(float)M_PI * 0.5f + xn * 0.72f;
+        int steps = (int)(lash_len * 1.6f) + 2;
+        for (int s = 1; s <= steps; s++) {
+            float u = (float)s / (float)steps;
+            float px = x0 + cosf(ang) * (u * lash_len) * aspect + xn * u * u * lash_len * 0.35f * aspect;
+            float py = y0 + sinf(ang) * (u * lash_len);
+            float lum = (0.48f * (1.0f - 0.65f * u)) * (1.0f - 0.35f * ax);
+            char ch = (fabsf(xn) < 0.25f) ? '|' : ((xn < 0.0f) ? '\\' : '/');
+            if (u > 0.75f) ch = '.';
+            plot_max(cells, lum_buf, cols, rows, (int)(px + 0.5f), (int)(py + 0.5f),
+                     ch, silver_col(lum), 0.70f * lum);
+        }
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, const EarthCache *earth_cache,
                            const GmsCache *gms_cache,
@@ -2377,6 +2650,8 @@ static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
         generate_fern(cells, lum_buf, cols, rows, elapsed);
     } else if (scene_id == SCENE_GMS) {
         generate_gms_fast(cells, lum_buf, gms_cache, cols, rows, elapsed);
+    } else if (scene_id == SCENE_EYE) {
+        generate_amber_eye(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
