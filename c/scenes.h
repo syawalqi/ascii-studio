@@ -2381,16 +2381,39 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
     const float eye_ry = eye_rx * 0.46f;
     const float iris_r = eye_ry * 0.86f;
 
-    /* 1. Lifelike blink curve every 5.8s (0.0 = wide open, 1.0 = fully closed) */
-    float b_cyc = fmodf(ft + 1.5f, 5.8f);
+    /* 1. Lifelike FULL blink every 5.8s (100% shut hold at peak + iris color switch while shut!) */
+    const float blink_period = 5.8f;
+    const float t_shift = ft + 1.5f;
+    float b_cyc = fmodf(t_shift, blink_period);
     float blink = 0.0f;
-    if (b_cyc > 5.32f) {
-        float u = (b_cyc - 5.32f) / 0.48f; /* 0..1 */
-        float tri = (u < 0.45f) ? (u / 0.45f) : ((1.0f - u) / 0.55f);
-        if (tri < 0.0f) tri = 0.0f;
-        blink = tri * tri * (3.0f - 2.0f * tri);
+    if (b_cyc > 5.26f) {
+        float u = (b_cyc - 5.26f) / 0.54f; /* 0..1 */
+        if (u < 0.40f) {
+            float k = u / 0.40f;
+            blink = k * k * (3.0f - 2.0f * k);
+        } else if (u < 0.56f) {
+            blink = 1.0f; /* 100% closed! */
+        } else {
+            float k = (1.0f - u) / 0.44f;
+            if (k < 0.0f) k = 0.0f;
+            blink = k * k * (3.0f - 2.0f * k);
+        }
     }
-    float open_amt = 1.0f - blink * 0.98f;
+    float open_amt = 1.0f - blink;
+
+    /* Switch iris palette cleanly at the exact midpoint of each full blink (while 100% shut!) */
+    int color_idx = (int)floorf((t_shift + 0.28f) / blink_period) % 5;
+    if (color_idx < 0) color_idx += 5;
+    const RGB *iris_lut = (color_idx == 0) ? KOI_GOLD_LUT
+                        : (color_idx == 1) ? CYAN_LUT
+                        : (color_idx == 2) ? FERN_LUT
+                        : (color_idx == 3) ? VIOLET_LUT
+                                           : KOI_RUBY_LUT;
+    const RGB *iris_acc = (color_idx == 0) ? KOI_RUBY_LUT
+                        : (color_idx == 1) ? POT_LUT
+                        : (color_idx == 2) ? CYAN_LUT
+                        : (color_idx == 3) ? CYAN_LUT
+                                           : KOI_GOLD_LUT;
 
     /* 2. Smooth organic glancing gaze (subtle pauses + graceful saccades) */
     float gx = 0.24f * sinf(ft * 0.42f) + 0.12f * sinf(ft * 0.95f + 1.2f);
@@ -2415,7 +2438,7 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
         float tw = 0.5f + 0.5f * sinf(ft * 1.1f + (float)i * 1.3f);
         if (tw < 0.45f) continue;
         float b = 0.18f + 0.38f * tw;
-        RGB col = lut_lookup(KOI_GOLD_LUT, 0.35f + 0.45f * b);
+        RGB col = lut_lookup(iris_lut, 0.35f + 0.45f * b);
         col.r = (uint8_t)(col.r * b); col.g = (uint8_t)(col.g * b); col.b = (uint8_t)(col.b * b);
         plot_max(cells, lum_buf, cols, rows, px, py, (tw > 0.90f) ? '+' : '.', col, 0.15f * b);
     }
@@ -2442,15 +2465,14 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
             float ax = fabsf(xn);
             if (ax > 1.04f) continue;
 
-            /* Smooth almond eyelid curves (upper lid sweeps down further during blink!) */
+            /* Smooth almond eyelid curves (both lids meet 100% at y_close when blink == 1.0!) */
             float arch = powf(1.0f - (ax > 1.0f ? 1.0f : ax * ax), 0.78f);
-            /* Upper lid closes from -eye_ry down to +0.18*eye_ry; lower lid meets it */
             float y_close = 0.16f * eye_ry * arch;
             float y_top_open = -eye_ry * arch * (1.0f + 0.08f * xn);
             float y_bot_open =  eye_ry * 0.88f * arch * (1.0f - 0.05f * xn);
 
-            float y_top = y_top_open + (y_close - y_top_open) * (1.0f - open_amt);
-            float y_bot = y_bot_open + (y_close - y_bot_open) * (1.0f - open_amt) * 0.55f;
+            float y_top = y_top_open + (y_close - y_top_open) * blink;
+            float y_bot = y_bot_open + (y_close - y_bot_open) * blink;
 
             /* A. Sleek thin eyelid contour lines & subtle upper lid crease */
             float d_top = fabsf(dy - y_top);
@@ -2462,8 +2484,8 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
                 float edge_fade = 1.0f - 0.55f * ax * ax;
                 float is_top = (d_top <= d_bot) ? 1.0f : 0.65f;
                 float lum = (0.38f + 0.48f * edge_fade) * is_top;
-                RGB lid_c = lerp_rgb_f(lut_lookup(KOI_GOLD_LUT, lum * 0.85f),
-                                       (RGB){235, 215, 185}, 0.28f);
+                RGB lid_c = lerp_rgb_f(lut_lookup(iris_lut, lum * 0.85f),
+                                       (RGB){235, 225, 215}, 0.28f);
                 char ch;
                 if (ax < 0.25f) ch = '=';
                 else if (d_top <= d_bot) ch = (xn < 0.0f) ? '/' : '\\';
@@ -2479,7 +2501,7 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
             float y_crease = y_top_open - eye_ry * 0.22f * arch - blink * eye_ry * 0.12f;
             if (ax < 0.88f && fabsf(dy - y_crease) < lid_thick * 0.65f) {
                 float cf = (1.0f - ax / 0.88f) * 0.34f;
-                RGB cc = lut_lookup(KOI_GOLD_LUT, cf);
+                RGB cc = lut_lookup(iris_lut, cf);
                 int idx = row_off + col;
                 cells[idx].ch = (ax < 0.35f) ? '-' : '.';
                 cells[idx].r = cc.r; cells[idx].g = cc.g; cells[idx].b = cc.b;
@@ -2487,8 +2509,8 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
                 continue;
             }
 
-            /* Outside the open almond eye aperture -> pitch black */
-            if (ax > 1.0f || dy < y_top || dy > y_bot) continue;
+            /* Outside the open almond eye aperture (or fully shut!) -> pitch black */
+            if (blink > 0.97f || ax > 1.0f || dy <= y_top || dy >= y_bot) continue;
 
             /* Inside the eye! Compute upper eyelid shadow (key to 3D realism!) */
             float dist_from_top = (dy - y_top) / (eye_ry * 0.34f + 0.001f);
@@ -2521,9 +2543,9 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
 
             /* C. Pitch-black dilating pupil */
             if (ir < pupil_r) {
-                /* Ultra-faint warm amber reflection deep at the pupil edge */
+                /* Ultra-faint color reflection deep at the pupil edge */
                 if (ir > pupil_r - 0.045f) {
-                    RGB pcol = lut_lookup(KOI_GOLD_LUT, 0.22f);
+                    RGB pcol = lut_lookup(iris_lut, 0.22f);
                     int idx = row_off + col;
                     cells[idx].ch = '.';
                     cells[idx].r = pcol.r; cells[idx].g = pcol.g; cells[idx].b = pcol.b;
@@ -2532,7 +2554,7 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
                 continue;
             }
 
-            /* D. Molten Amber-Gold Radial Iris! */
+            /* D. Radiant Radial Iris (cycles jewel color on every full blink!) */
             if (ir <= 1.0f) {
                 float ang = atan2f(iy, ix);
                 float r_norm = (ir - pupil_r) / (1.0f - pupil_r + 0.001f); /* 0 = pupil edge, 1 = limbus */
@@ -2548,7 +2570,7 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
                 float col_d = (r_norm - 0.18f) * 6.5f;
                 float collarette = expf(-(col_d * col_d)) * 0.42f;
 
-                /* Dark outer limbal ring framing the golden iris */
+                /* Dark outer limbal ring framing the glowing iris */
                 float limbus = (r_norm > 0.80f) ? (1.0f - ((r_norm - 0.80f) / 0.20f) * 0.78f) : 1.0f;
 
                 /* Lower-right caustic light bounce inside the curved translucent iris! */
@@ -2559,11 +2581,10 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
                 if (lum < 0.08f) continue;
                 if (lum > 1.0f) lum = 1.0f;
 
-                /* Pure molten honey-amber & sunlit gold with only a hint of deep bronze at the limbus */
-                RGB c_gold = lut_lookup(KOI_GOLD_LUT, lum);
-                RGB c_ruby = lut_lookup(KOI_RUBY_LUT, lum * 0.85f);
-                float amber_mix = (r_norm > 0.78f) ? 0.22f : (collarette * 0.18f);
-                RGB col_rgb = lerp_rgb_f(c_gold, c_ruby, amber_mix);
+                RGB c_main = lut_lookup(iris_lut, lum);
+                RGB c_acc = lut_lookup(iris_acc, lum * 0.85f);
+                float acc_mix = (r_norm > 0.78f) ? 0.24f : (collarette * 0.20f);
+                RGB col_rgb = lerp_rgb_f(c_main, c_acc, acc_mix);
 
                 /* Directional radial stroke accents on bright outer fibers */
                 char ch;
@@ -2595,11 +2616,11 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
             float sclera_lum = (0.10f + 0.24f * sphere_z) * lid_shadow;
             if (sclera_lum < 0.08f) continue;
 
-            /* Subtle warm amber glow bleeding slightly onto the sclera right beside the iris */
+            /* Subtle iris color glow bleeding slightly onto the sclera right beside the iris */
             float iris_bleed = expf(-((ir - 1.0f) * 4.5f) * ((ir - 1.0f) * 4.5f)) * 0.25f;
             RGB sc_col = silver_col(sclera_lum);
             if (iris_bleed > 0.04f) {
-                sc_col = lerp_rgb_f(sc_col, lut_lookup(KOI_GOLD_LUT, 0.55f), iris_bleed);
+                sc_col = lerp_rgb_f(sc_col, lut_lookup(iris_lut, 0.55f), iris_bleed);
             }
             int idx = row_off + col;
             cells[idx].ch = (sclera_lum > 0.24f) ? ':' : '.';
