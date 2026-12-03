@@ -36,7 +36,8 @@ enum SceneId {
     SCENE_FERN = 5,
     SCENE_GMS = 6,
     SCENE_EYE = 7,
-    SCENE_COUNT = 8
+    SCENE_DYSON = 8,
+    SCENE_COUNT = 9
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -2696,6 +2697,206 @@ static void generate_amber_eye(Cell *cells, float *lum_buf, int cols, int rows, 
     }
 }
 
+/* ============================================================================
+ * Scene 9: 3D Dyson Swarm (Boiling Star + 5 Z-Buffered Intersecting Megastructure Rings)
+ * ============================================================================ */
+
+static inline void dyson_plot_z(Cell *cells, float *zbuf, int cols, int rows,
+                                int c, int r, float z, char ch, RGB col) {
+    if ((unsigned)c < (unsigned)cols && (unsigned)r < (unsigned)rows) {
+        int idx = r * cols + c;
+        if (z > zbuf[idx]) {
+            zbuf[idx] = z;
+            cells[idx].ch = ch;
+            cells[idx].r = col.r;
+            cells[idx].g = col.g;
+            cells[idx].b = col.b;
+        }
+    }
+}
+
+static void generate_dyson_swarm(Cell *cells, float *zbuf, int cols, int rows, double t) {
+    const Cell empty = {' ', 0, 0, 0};
+    int total = cols * rows;
+    for (int i = 0; i < total; i++) {
+        cells[i] = empty;
+        zbuf[i] = -1e9f;
+    }
+
+    const float cx = (float)cols * 0.50f;
+    const float cy = (float)rows * 0.50f;
+    const float aspect = (float)g_aspect;
+    const float ft = (float)t;
+
+    float r1 = (float)rows * 0.145f;
+    float r2 = ((float)cols / aspect) * 0.095f;
+    const float star_r = r1 < r2 ? r1 : r2;
+
+    /* Smooth energy-ring color shift: Electric Cyan -> Biolum Emerald -> Cosmic Violet */
+    const RGB *const ring_luts[3] = {CYAN_LUT, FERN_LUT, VIOLET_LUT};
+    RGB ring_lut[256];
+    blend_lut_cycle(ring_lut, ring_luts, 3, ft * 0.11f);
+
+    /* 1. Deep-space twinkling starfield (far background z = -100) */
+    for (int i = 0; i < 140; i++) {
+        int px = (int)((((i * 131 + 17) % 997) / 997.0) * cols);
+        int py = (int)((((i * 73 + 29) % 991) / 991.0) * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        float tw = 0.5f + 0.5f * sinf(ft * 1.4f + (float)i * 1.2f);
+        if (tw < 0.30f) continue;
+        float b = 0.32f + 0.62f * tw;
+        RGB tint = (i % 4 == 0) ? (RGB){245, 248, 255}
+                 : ((i % 2 == 0) ? (RGB){165, 212, 255} : (RGB){255, 218, 165});
+        RGB col = {(uint8_t)(tint.r * b), (uint8_t)(tint.g * b), (uint8_t)(tint.b * b)};
+        char ch = (tw > 0.90f) ? '*' : ((tw > 0.66f) ? '+' : '.');
+        dyson_plot_z(cells, zbuf, cols, rows, px, py, -100.0f, ch, col);
+    }
+
+    /* 2. Blazing Boiling Star + Solar Corona (true spherical Z-buffer!) */
+    int pad_r = (int)(star_r * 1.65f) + 2;
+    int pad_c = (int)(star_r * aspect * 1.65f) + 2;
+    int r0 = (int)cy - pad_r; if (r0 < 0) r0 = 0;
+    int r1_i = (int)cy + pad_r; if (r1_i >= rows) r1_i = rows - 1;
+    int c0 = (int)cx - pad_c; if (c0 < 0) c0 = 0;
+    int c1_i = (int)cx + pad_c; if (c1_i >= cols) c1_i = cols - 1;
+    const float inv_aspect = 1.0f / aspect;
+    const float inv_sr = 1.0f / (star_r > 1.0f ? star_r : 1.0f);
+
+    for (int row = r0; row <= r1_i; row++) {
+        float dy = ((float)row + 0.5f) - cy;
+        float ny = dy * inv_sr;
+        for (int col = c0; col <= c1_i; col++) {
+            float dx = (((float)col + 0.5f) - cx) * inv_aspect;
+            float nx = dx * inv_sr;
+            float d2 = nx * nx + ny * ny;
+            if (d2 > 2.65f) continue;
+
+            if (d2 <= 1.0f) {
+                float nz = sqrtf(1.0f - d2);
+                /* Boiling solar plasma convection cells rotating slowly */
+                float lon = atan2f(nx, nz) + ft * 0.25f;
+                float g1 = 0.5f + 0.5f * sinf(lon * 6.0f + ny * 7.5f + ft * 1.4f);
+                float g2 = 0.5f + 0.5f * cosf(lon * 11.0f - ny * 10.0f - ft * 2.1f);
+                float boil = 0.55f * g1 + 0.45f * g2;
+
+                /* Bright blazing white-gold core + fiery molten limb */
+                float limb = powf(nz, 0.45f);
+                float lum = 0.38f + 0.48f * limb + 0.24f * boil;
+                if (lum > 1.0f) lum = 1.0f;
+
+                int jitter = (col * 13 + row * 29) & 1;
+                int r_idx = (int)(lum * (float)JF_RAMP_MAX) - jitter;
+                if (r_idx < 4) r_idx = 4;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+
+                RGB scol = lut_lookup(KOI_GOLD_LUT, lum);
+                dyson_plot_z(cells, zbuf, cols, rows, col, row, nz, JF_RAMP[r_idx], scol);
+            } else {
+                /* Swirling solar corona flares just outside the photosphere (z = -0.05) */
+                float d = sqrtf(d2);
+                float ang = atan2f(ny, nx);
+                float flare = 0.55f + 0.45f * sinf(ang * 7.0f - ft * 1.2f)
+                            * cosf(ang * 4.0f + d * 5.0f - ft * 1.8f);
+                float glow = expf(-((d - 1.0f) * 3.8f) * ((d - 1.0f) * 3.8f)) * (0.55f + 0.45f * flare);
+                if (glow < 0.09f) continue;
+                char ch = (glow > 0.55f) ? '*' : ((glow > 0.28f) ? ':' : '.');
+                RGB ccol = lut_lookup(KOI_GOLD_LUT, glow * 0.92f);
+                dyson_plot_z(cells, zbuf, cols, rows, col, row, -0.05f, ch, ccol);
+            }
+        }
+    }
+
+    /* 3. Five Intersecting 3D Dyson Megastructure Rings (true Z-buffered armillary swarm!) */
+    const float ring_rad[5]   = {1.62f, 1.98f, 2.34f, 2.72f, 3.12f};
+    const float ring_tx[5]    = {0.42f, 1.18f, -0.68f, 0.85f, -1.25f};
+    const float ring_tz[5]    = {0.28f, -0.52f, 0.94f, -1.08f, 0.36f};
+    const float ring_spd[5]   = {0.72f, -0.56f, 0.44f, -0.35f, 0.28f};
+    const float ring_prec[5]  = {0.10f, -0.08f, 0.07f, -0.06f, 0.05f};
+    const float ring_hw[5]    = {0.11f, 0.13f, 0.10f, 0.12f, 0.09f};
+
+    for (int ri = 0; ri < 5; ri++) {
+        float rad = ring_rad[ri];
+        float tx = ring_tx[ri] + 0.16f * sinf(ft * 0.25f + (float)ri * 1.3f);
+        float tz = ring_tz[ri] + ft * ring_prec[ri];
+        float ctx = cosf(tx), stx = sinf(tx);
+        float ctz = cosf(tz), stz = sinf(tz);
+        float spin = ft * ring_spd[ri];
+        float hw = ring_hw[ri];
+
+        const int segs = (int)(rad * star_r * 11.0f);
+        const int n_segs = segs < 260 ? 260 : segs;
+        const int band_rows = 3; /* -1, 0, +1 across ring ribbon width */
+
+        for (int k = 0; k < n_segs; k++) {
+            float a = ((float)k / (float)n_segs) * (float)(2.0 * M_PI);
+            float ca = cosf(a + spin), sa = sinf(a + spin);
+
+            /* Segmented Dyson collector panels (16-24 panels per ring with crisp structural gaps!) */
+            int panels = 16 + ri * 2;
+            float p_pos = fmodf(a * (float)panels / (float)(2.0 * M_PI), 1.0f);
+            bool is_gap = (p_pos < 0.09f);
+            bool is_strut = (p_pos >= 0.09f && p_pos < 0.16f);
+
+            /* Racing power-transfer comet pulses along each megastructure ring */
+            float pulse_d = fabsf(sinf((a - ft * ring_spd[ri] * 2.2f + (float)ri * 1.1f) * 1.5f));
+            float pulse = expf(-(pulse_d * 9.0f) * (pulse_d * 9.0f));
+
+            for (int bi = -1; bi <= 1; bi++) {
+                if (is_gap && bi != 0) continue; /* Thin central spine bridges panel gaps! */
+                float local_x = rad * ca;
+                float local_y = (float)bi * hw;
+                float local_z = rad * sa;
+
+                /* Rotate ring in 3D: X tilt then Z precession */
+                float y1 = local_y * ctx - local_z * stx;
+                float z1 = local_y * stx + local_z * ctx;
+                float x1 = local_x;
+
+                float x2 = x1 * ctz - y1 * stz;
+                float y2 = x1 * stz + y1 * ctz;
+                float z2 = z1;
+
+                /* Subtle perspective projection */
+                float persp = 9.5f / (9.5f - z2 * 0.75f);
+                int sc = (int)(cx + x2 * star_r * aspect * persp + 0.5f);
+                int sr = (int)(cy + y2 * star_r * persp + 0.5f);
+
+                /* Depth shading: front arc blazes crisply, far arc dims behind the star */
+                float depth_lit = 0.42f + 0.58f * ((z2 / (rad + 0.01f)) * 0.5f + 0.5f);
+                float lum;
+                char ch;
+                RGB col;
+
+                if (is_gap) {
+                    /* Thin structural spine between collector panels */
+                    lum = 0.34f * depth_lit;
+                    ch = '-';
+                    col = silver_col(lum);
+                } else if (pulse > 0.45f) {
+                    /* Blazing racing energy pulse */
+                    lum = 0.65f + 0.35f * pulse;
+                    ch = (pulse > 0.78f) ? '*' : '=';
+                    col = lerp_rgb_f(lut_lookup(ring_lut, lum), (RGB){235, 252, 255}, pulse * 0.65f);
+                } else if (is_strut || bi == 0) {
+                    /* Bright glowing collector core / metallic truss */
+                    lum = (0.48f + 0.34f * depth_lit) * (is_strut ? 1.15f : 1.0f);
+                    if (lum > 1.0f) lum = 1.0f;
+                    ch = is_strut ? '#' : ((depth_lit > 0.68f) ? '=' : '-');
+                    col = lut_lookup(ring_lut, lum);
+                } else {
+                    /* Outer solar-collector panel wings catching warm golden starlight! */
+                    lum = 0.32f + 0.42f * depth_lit;
+                    ch = (depth_lit > 0.62f) ? ':' : '.';
+                    col = lerp_rgb_f(lut_lookup(ring_lut, lum), lut_lookup(KOI_GOLD_LUT, lum * 0.9f), 0.25f);
+                }
+
+                (void)band_rows;
+                dyson_plot_z(cells, zbuf, cols, rows, sc, sr, z2, ch, col);
+            }
+        }
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, const EarthCache *earth_cache,
                            const GmsCache *gms_cache,
@@ -2714,6 +2915,8 @@ static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
         generate_gms_fast(cells, lum_buf, gms_cache, cols, rows, elapsed);
     } else if (scene_id == SCENE_EYE) {
         generate_amber_eye(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_DYSON) {
+        generate_dyson_swarm(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
