@@ -264,7 +264,7 @@ static int run_benchmark(int frames, int cols, int rows) {
     const char *names[SCENE_COUNT] = {
         "Jellyfish", "Blue Black Hole", "Twin Koi",
         "Rotating Earth", "Moonlit Banner", "Biolum Fern",
-        "GMS Emblem", "Amber Eye", "Dyson Swarm"
+        "GMS Emblem", "Amber Eye", "Dyson Swarm", "Cooper Station"
     };
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
@@ -361,6 +361,7 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "gms") == 0) forced_scene = SCENE_GMS;
             else if (strcmp(s, "eye") == 0) forced_scene = SCENE_EYE;
             else if (strcmp(s, "dyson") == 0) forced_scene = SCENE_DYSON;
+            else if (strcmp(s, "cooper") == 0) forced_scene = SCENE_COOPER;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             bench_frames = atoi(argv[++i]);

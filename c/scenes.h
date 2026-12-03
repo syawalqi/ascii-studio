@@ -37,7 +37,8 @@ enum SceneId {
     SCENE_GMS = 6,
     SCENE_EYE = 7,
     SCENE_DYSON = 8,
-    SCENE_COUNT = 9
+    SCENE_COOPER = 9,
+    SCENE_COUNT = 10
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -2899,6 +2900,224 @@ static void generate_dyson_swarm(Cell *cells, float *zbuf, int cols, int rows, d
     }
 }
 
+/* ============================================================================
+ * Scene 10: Cooper Station (Interstellar O'Neill Cylinder Interior)
+ * ============================================================================ */
+
+static void generate_cooper_station(Cell *cells, float *lum_buf, int cols, int rows, double t) {
+    (void)lum_buf;
+    const float cx = (float)cols * 0.50f;
+    const float cy = (float)rows * 0.50f;
+    const float aspect = (float)g_aspect;
+    const float inv_aspect = 1.0f / aspect;
+    const float ft = (float)t;
+
+    /* Subtle floating camera sway inside the cylinder axis */
+    const float cam_x = cx + sinf(ft * 0.35f) * ((float)cols * 0.015f);
+    const float cam_y = cy + cosf(ft * 0.28f) * ((float)rows * 0.015f);
+
+    float r1 = (float)rows * 0.52f;
+    float r2 = ((float)cols * inv_aspect) * 0.42f;
+    const float cyl_r = r1 < r2 ? r1 : r2;
+    const float inv_r = 1.0f / (cyl_r > 1.0f ? cyl_r : 1.0f);
+
+    /* Slow majestic rotation of the colossal O'Neill cylinder + gentle forward glide */
+    const float rot = ft * 0.16f;
+    const float z_scroll = ft * 0.65f;
+    const float hub_r = 0.165f;
+
+    /* Sunlit interior sky-haze color (Interstellar's bright atmospheric scattering) */
+    const RGB haze_col = {112, 168, 224};
+
+    for (int row = 0; row < rows; row++) {
+        float dy = ((float)row + 0.5f) - cam_y;
+        float ny = dy * inv_r;
+        float ny2 = ny * ny;
+        int row_off = row * cols;
+
+        for (int col = 0; col < cols; col++) {
+            float dx = (((float)col + 0.5f) - cam_x) * inv_aspect;
+            float nx = dx * inv_r;
+            float r = sqrtf(nx * nx + ny2);
+            Cell *dst = &cells[row_off + col];
+
+            /* 1. Distant Vanishing-Point End-Cap Docking Hub (r < hub_r) */
+            if (r < hub_r) {
+                float u = r / hub_r; /* 0 = center axis, 1 = inner rim of cylinder */
+                float ang = atan2f(ny, nx);
+                /* Rotating docking ring struts + glowing central atmospheric sun-port! */
+                float spoke = fabsf(sinf((ang + rot * 1.5f) * 3.0f));
+                float ring1 = fabsf(u - 0.62f);
+                float ring2 = fabsf(u - 0.92f);
+
+                if (u < 0.24f) {
+                    /* Blazing sunlit end-cap core */
+                    float glow = 1.0f - (u / 0.24f) * 0.35f;
+                    dst->ch = (u < 0.10f) ? '@' : '*';
+                    dst->r = (uint8_t)(210 + 45 * glow);
+                    dst->g = (uint8_t)(232 + 23 * glow);
+                    dst->b = 255;
+                } else if (ring1 < 0.06f || ring2 < 0.06f || (spoke < 0.09f && u > 0.26f)) {
+                    /* Metallic rotating docking ring & radial hub spokes */
+                    float m = 0.55f + 0.35f * u;
+                    dst->ch = (ring2 < 0.06f) ? '=' : '#';
+                    dst->r = (uint8_t)(135 * m);
+                    dst->g = (uint8_t)(185 * m);
+                    dst->b = (uint8_t)(230 * m);
+                } else {
+                    /* Soft sky-blue atmospheric mist filling the far end of the cylinder */
+                    float mist = 0.55f + 0.35f * (1.0f - u);
+                    dst->ch = (u < 0.50f) ? ':' : '.';
+                    dst->r = (uint8_t)(haze_col.r * mist);
+                    dst->g = (uint8_t)(haze_col.g * mist);
+                    dst->b = (uint8_t)(haze_col.b * mist);
+                }
+                continue;
+            }
+
+            /* 2. 360-Degree Curved Cylinder Wall: polar -> true cylindrical (theta, z_depth)! */
+            float ang = atan2f(ny, nx) + rot;
+            if (ang < 0.0f) ang += (float)(2.0 * M_PI);
+            float z = (1.35f / r) + z_scroll; /* True perspective depth receding down the tube! */
+
+            /* Atmospheric perspective: far distance fades smoothly into sunlit blue haze */
+            float haze = expf(-((r - hub_r) * 3.4f));
+            if (haze > 0.92f) haze = 0.92f;
+            float near_shade = 0.55f + 0.45f * (r > 1.0f ? 1.0f : r);
+
+            /* 3 alternating 60-deg Land Valleys & 3 60-deg Glass Window Strips (O'Neill geometry!) */
+            float sector_f = fmodf(ang * (float)(3.0 / (2.0 * M_PI)), 1.0f);
+            if (sector_f < 0.0f) sector_f += 1.0f;
+            bool is_window = (sector_f >= 0.52f);
+
+            /* Metallic structural rib trusses separating land valleys & skylight windows */
+            float border_d = fabsf(sector_f - 0.52f);
+            float border_d2 = (sector_f < 0.03f) ? sector_f : (1.0f - sector_f);
+            float z_rib = fmodf(z * 1.15f, 1.0f);
+            bool is_long_beam = (border_d < 0.018f || border_d2 < 0.018f);
+            bool is_cross_rib = is_window && (z_rib < 0.075f);
+
+            if (is_long_beam || is_cross_rib) {
+                float lum = (is_long_beam ? 0.62f : 0.42f) * near_shade;
+                RGB steel = lerp_rgb_f(silver_col(lum), haze_col, haze * 0.72f);
+                dst->ch = is_long_beam ? '#' : '-';
+                dst->r = steel.r; dst->g = steel.g; dst->b = steel.b;
+                continue;
+            }
+
+            if (is_window) {
+                /* Glass skylight window strip: pitch-black cosmos + stars + faint atmospheric sheen */
+                float w_u = (sector_f - 0.52f) / 0.48f; /* 0..1 across window width */
+                /* Deterministic perspective starfield visible through the glass */
+                int sx = (int)(w_u * 26.0f);
+                int sz = (int)(z * 7.5f);
+                uint32_t sh = (uint32_t)(sx * 374761393 + sz * 668265263);
+                sh = (sh ^ (sh >> 13)) * 1274126177u;
+                float star_v = (float)(sh & 0xFFu) / 255.0f;
+
+                if (star_v > 0.965f && haze < 0.65f) {
+                    float tw = 0.65f + 0.35f * sinf(ft * 2.2f + (float)(sh & 63));
+                    dst->ch = (star_v > 0.988f) ? '*' : '.';
+                    dst->r = (uint8_t)(215 * tw);
+                    dst->g = (uint8_t)(235 * tw);
+                    dst->b = (uint8_t)(255 * tw);
+                } else if (haze > 0.14f) {
+                    float m = haze * 0.78f;
+                    dst->ch = (m > 0.45f) ? ':' : '.';
+                    dst->r = (uint8_t)(haze_col.r * m);
+                    dst->g = (uint8_t)(haze_col.g * m);
+                    dst->b = (uint8_t)(haze_col.b * m);
+                } else {
+                    dst->ch = ' '; dst->r = 0; dst->g = 0; dst->b = 0;
+                }
+                continue;
+            }
+
+            /* 3. Curved Land Valley Interior (0.0 .. 0.52 sector): Farms, River, Towns & Clouds! */
+            float v_u = sector_f / 0.52f; /* 0..1 across valley width */
+
+            /* A. Drifting translucent white clouds floating slightly inside the cylinder! */
+            float c_ang = ang - ft * 0.05f;
+            float c_z = z * 0.55f - ft * 0.18f;
+            float cl = 0.5f + 0.30f * sinf(c_ang * 12.0f + sinf(c_z * 2.2f) * 1.6f)
+                     + 0.20f * cosf(c_z * 3.8f - c_ang * 7.0f);
+            if (cl > 0.78f && r > hub_r * 1.35f) {
+                float cf = (cl - 0.78f) / 0.22f;
+                float lum = (0.58f + 0.40f * cf) * near_shade;
+                RGB ccol = lerp_rgb_f((RGB){224, 236, 250}, haze_col, haze * 0.55f);
+                dst->ch = (cf > 0.55f) ? '%' : ((cf > 0.25f) ? ':' : '.');
+                dst->r = (uint8_t)(ccol.r * lum);
+                dst->g = (uint8_t)(ccol.g * lum);
+                dst->b = (uint8_t)(ccol.b * lum);
+                continue;
+            }
+
+            /* B. Winding luminous blue river meandering down the center of each valley! */
+            float river_c = 0.50f + 0.13f * sinf(z * 1.35f + 0.6f) + 0.05f * cosf(z * 2.9f);
+            float river_d = fabsf(v_u - river_c);
+            if (river_d < 0.075f) {
+                float glint = 0.5f + 0.5f * sinf(z * 14.0f - ft * 3.0f + v_u * 20.0f);
+                float rlum = (0.48f + 0.44f * glint) * near_shade;
+                RGB rcol = lerp_rgb_f(lut_lookup(CYAN_LUT, rlum), haze_col, haze * 0.75f);
+                dst->ch = (glint > 0.68f) ? '~' : '=';
+                dst->r = rcol.r; dst->g = rcol.g; dst->b = rcol.b;
+                continue;
+            }
+
+            /* C. Patchwork Rectangular Farmland (Emerald Green & Golden Wheat) + Town Lights! */
+            int fx = (int)(v_u * 9.0f);
+            int fz = (int)(z * 2.6f);
+            uint32_t fh = (uint32_t)(fx * 19349663 + fz * 83492791);
+            fh = (fh ^ (fh >> 13)) * 1274126177u;
+            int ftype = (int)(fh & 7u);
+            float shade_var = 0.35f + 0.50f * ((float)((fh >> 4) & 31u) / 31.0f);
+
+            /* Fine crop-row & field-boundary grid lines */
+            float gx = fmodf(v_u * 9.0f, 1.0f);
+            float gz = fmodf(z * 2.6f, 1.0f);
+            bool is_road = (gx < 0.08f || gz < 0.08f);
+
+            /* Warm glowing town/house light clusters near the riverbanks! */
+            uint32_t th = (uint32_t)((int)(v_u * 28.0f) * 73856093 + (int)(z * 9.0f) * 19349663);
+            th = (th ^ (th >> 11)) * 2654435761u;
+            bool is_town = (river_d > 0.085f && river_d < 0.24f && (th & 31u) == 0u);
+
+            RGB col;
+            char ch;
+            if (is_town) {
+                col = lerp_rgb_f((RGB){255, 224, 132}, haze_col, haze * 0.55f);
+                ch = '*';
+            } else if (is_road) {
+                float lum = 0.28f * near_shade;
+                col = lerp_rgb_f((RGB){96, 108, 92}, haze_col, haze * 0.80f);
+                col.r = (uint8_t)(col.r * (0.5f + lum));
+                col.g = (uint8_t)(col.g * (0.5f + lum));
+                col.b = (uint8_t)(col.b * (0.5f + lum));
+                ch = (gz < 0.08f) ? '-' : '|';
+            } else {
+                float lum = shade_var * near_shade;
+                if (ftype <= 4) {
+                    /* Lush emerald & sage farmland pastures */
+                    col = lut_lookup(FERN_LUT, lum * 0.88f);
+                } else {
+                    /* Warm sunlit golden wheat & cornfields (Interstellar iconic look!) */
+                    col = lut_lookup(KOI_GOLD_LUT, lum * 0.82f);
+                }
+                col = lerp_rgb_f(col, haze_col, haze * 0.82f);
+                int r_idx = (int)(lum * (float)JF_RAMP_MAX);
+                if (r_idx < 2) r_idx = 2;
+                if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+                ch = JF_RAMP[r_idx];
+            }
+
+            dst->ch = ch;
+            dst->r = col.r;
+            dst->g = col.g;
+            dst->b = col.b;
+        }
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, const EarthCache *earth_cache,
                            const GmsCache *gms_cache,
@@ -2919,6 +3138,8 @@ static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
         generate_amber_eye(cells, lum_buf, cols, rows, elapsed);
     } else if (scene_id == SCENE_DYSON) {
         generate_dyson_swarm(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_COOPER) {
+        generate_cooper_station(cells, lum_buf, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }
