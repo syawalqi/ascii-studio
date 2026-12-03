@@ -34,7 +34,8 @@ enum SceneId {
     SCENE_EARTH = 3,
     SCENE_BONSAI = 4,
     SCENE_FERN = 5,
-    SCENE_COUNT = 6
+    SCENE_GMS = 6,
+    SCENE_COUNT = 7
 };
 
 /* Jellyfish organic ramp & palettes */
@@ -2016,8 +2017,353 @@ static void generate_fern(Cell *cells, float *lum_buf, int cols, int rows, doubl
     }
 }
 
+/* ============================================================================
+ * Scene 7: GMS Monogram (Stardust Swarm Assembly -> Living Plasma + Orbital Rings)
+ * ============================================================================ */
+
+typedef struct {
+    float tx;          /* Target screen column */
+    float ty;          /* Target screen row */
+    float sx;          /* Scattered nebula start column */
+    float sy;          /* Scattered nebula start row */
+    float edge;        /* 0 = deep interior, 1 = crisp outer bevel rim */
+    float delay;       /* Staggered assembly delay [0..0.32] (G -> M -> S) */
+    float phase;       /* Per-particle swirl/sparkle phase */
+    float swirl;       /* Spiral approach curvature */
+} GmsParticle;
+
+typedef struct {
+    GmsParticle *pts;
+    int count;
+    BhStar stars[110];
+    int star_count;
+} GmsCache;
+
+static inline double gms_sd_seg(double px, double py, double ax, double ay, double bx, double by) {
+    double pax = px - ax, pay = py - ay;
+    double bax = bx - ax, bay = by - ay;
+    double h = clampd((pax * bax + pay * bay) / (bax * bax + bay * bay + 1e-9), 0.0, 1.0);
+    return hypot(pax - bax * h, pay - bay * h);
+}
+
+/* Signed distance to sleek geometric 'G' in local [-1..1] x [-1..1] */
+static double gms_sd_G(double x, double y) {
+    /* Main C-arc (radius 0.72, opening on right from -35 deg to +15 deg) */
+    double r = hypot(x, y);
+    double ang = atan2(y, x); /* y+ is down */
+    double d_arc;
+    if (ang > -0.62 && ang < 0.08) {
+        /* Distance to the two open arc endpoints */
+        double d1 = hypot(x - 0.72 * cos(-0.62), y - 0.72 * sin(-0.62));
+        double d2 = hypot(x - 0.72 * cos(0.08),  y - 0.72 * sin(0.08));
+        d_arc = d1 < d2 ? d1 : d2;
+    } else {
+        d_arc = fabs(r - 0.72);
+    }
+    /* Horizontal G crossbar + short vertical spur */
+    double d_bar = gms_sd_seg(x, y, 0.05, 0.06, 0.72, 0.06);
+    double d_spur = gms_sd_seg(x, y, 0.72, 0.06, 0.72, 0.56);
+    double d = d_arc;
+    if (d_bar < d) d = d_bar;
+    if (d_spur < d) d = d_spur;
+    return d - 0.165;
+}
+
+/* Signed distance to sleek geometric 'M' in local [-1..1] x [-1..1] */
+static double gms_sd_M(double x, double y) {
+    double d1 = gms_sd_seg(x, y, -0.74,  0.74, -0.74, -0.74);
+    double d2 = gms_sd_seg(x, y, -0.74, -0.74,  0.00,  0.22);
+    double d3 = gms_sd_seg(x, y,  0.00,  0.22,  0.74, -0.74);
+    double d4 = gms_sd_seg(x, y,  0.74, -0.74,  0.74,  0.74);
+    double d = d1;
+    if (d2 < d) d = d2;
+    if (d3 < d) d = d3;
+    if (d4 < d) d = d4;
+    return d - 0.155;
+}
+
+/* Signed distance to sleek geometric 'S' in local [-1..1] x [-1..1] */
+static double gms_sd_S(double x, double y) {
+    /* Upper loop centered at (0, -0.37), radius 0.37 (open on lower-right) */
+    double uy = y + 0.37;
+    double ua = atan2(uy, x);
+    double d_top;
+    if (ua > -0.15 && ua < 1.55) {
+        double d1 = hypot(x - 0.37 * cos(-0.15), uy - 0.37 * sin(-0.15));
+        double d2 = hypot(x - 0.37 * cos(1.55),  uy - 0.37 * sin(1.55));
+        d_top = d1 < d2 ? d1 : d2;
+    } else {
+        d_top = fabs(hypot(x, uy) - 0.37);
+    }
+    /* Lower loop centered at (0, +0.37), radius 0.37 (open on upper-left) */
+    double ly = y - 0.37;
+    double la = atan2(ly, x);
+    double d_bot;
+    if (la < -1.55 || la > 2.98) {
+        double d1 = hypot(x - 0.37 * cos(-1.55), ly - 0.37 * sin(-1.55));
+        double d2 = hypot(x - 0.37 * cos(2.98),  ly - 0.37 * sin(2.98));
+        d_bot = d1 < d2 ? d1 : d2;
+    } else {
+        d_bot = fabs(hypot(x, ly) - 0.37);
+    }
+    /* Smooth diagonal spine connecting upper & lower curves */
+    double d_mid = gms_sd_seg(x, y, -0.22, -0.06, 0.22, 0.06);
+    double d = d_top;
+    if (d_bot < d) d = d_bot;
+    if (d_mid < d) d = d_mid;
+    return d - 0.160;
+}
+
+static void build_gms_cache(GmsCache *gc, int cols, int rows) {
+    memset(gc, 0, sizeof(*gc));
+
+    const double cx = cols * 0.50;
+    const double cy = rows * 0.50;
+    const double aspect = g_aspect;
+    double h1 = rows * 0.27;
+    double h2 = (cols / aspect) * 0.135;
+    const double letter_h = h1 < h2 ? h1 : h2;
+    const double spacing = letter_h * 2.35 * aspect;
+
+    /* Background deep-space stars */
+    for (int i = 0; i < 110; i++) {
+        int px = (int)((((i * 131 + 17) % 997) / 997.0) * cols);
+        int py = (int)((((i * 73 + 29) % 991) / 991.0) * rows);
+        if ((unsigned)px >= (unsigned)cols || (unsigned)py >= (unsigned)rows) continue;
+        BhStar *st = &gc->stars[gc->star_count++];
+        st->idx = py * cols + px;
+        st->phase = (float)(((i * 19) % 100) / 14.0);
+        RGB tint = (i % 3 == 0) ? (RGB){125, 228, 255}
+                 : ((i % 3 == 1) ? (RGB){210, 140, 255} : (RGB){235, 246, 255});
+        st->r = tint.r; st->g = tint.g; st->b = tint.b;
+    }
+
+    int cap = 4096;
+    gc->pts = malloc((size_t)cap * sizeof(GmsParticle));
+    if (!gc->pts) return;
+
+    const double centers_x[3] = {cx - spacing, cx, cx + spacing};
+
+    int r0 = (int)(cy - letter_h * 1.15); if (r0 < 0) r0 = 0;
+    int r1 = (int)(cy + letter_h * 1.15); if (r1 >= rows) r1 = rows - 1;
+    int c0 = (int)(cx - spacing - letter_h * 1.15 * aspect); if (c0 < 0) c0 = 0;
+    int c1 = (int)(cx + spacing + letter_h * 1.15 * aspect); if (c1 >= cols) c1 = cols - 1;
+
+    uint32_t rng = 0x5A17C0DEu;
+    for (int r = r0; r <= r1; r++) {
+        double ly = ((r + 0.5) - cy) / letter_h;
+        for (int c = c0; c <= c1; c++) {
+            double best_d = 1e9;
+            int best_li = -1;
+            for (int li = 0; li < 3; li++) {
+                double lx = ((c + 0.5) - centers_x[li]) / (letter_h * aspect);
+                if (fabs(lx) > 1.05 || fabs(ly) > 1.05) continue;
+                double d = (li == 0) ? gms_sd_G(lx, ly)
+                         : ((li == 1) ? gms_sd_M(lx, ly) : gms_sd_S(lx, ly));
+                if (d < best_d) {
+                    best_d = d;
+                    best_li = li;
+                }
+            }
+            if (best_d > 0.0 || best_li < 0) continue;
+
+            if (gc->count >= cap) {
+                cap *= 2;
+                GmsParticle *g = realloc(gc->pts, (size_t)cap * sizeof(GmsParticle));
+                if (!g) break;
+                gc->pts = g;
+            }
+
+            /* Deterministic xorshift for scattered nebula start positions */
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            float r_ang = (float)(rng & 0xFFFFu) * (float)(2.0 * M_PI / 65535.0);
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            float r_rad = 0.28f + 0.72f * ((float)(rng & 0xFFFFu) / 65535.0f);
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            float r_jit = (float)(rng & 0xFFFFu) / 65535.0f;
+
+            GmsParticle *p = &gc->pts[gc->count++];
+            p->tx = (float)c;
+            p->ty = (float)r;
+            p->sx = (float)(cx + cosf(r_ang) * r_rad * (cols * 0.46));
+            p->sy = (float)(cy + sinf(r_ang) * r_rad * (rows * 0.46));
+            /* Edge factor: 1.0 right on the outer bevel, 0.0 in deep letter core */
+            float depth_in = (float)(-best_d / 0.16);
+            if (depth_in > 1.0f) depth_in = 1.0f;
+            p->edge = 1.0f - depth_in;
+            /* Stagger G -> M -> S with subtle organic randomness */
+            p->delay = (float)best_li * 0.10f + r_jit * 0.12f;
+            p->phase = r_ang;
+            p->swirl = (r_jit > 0.5f ? 1.0f : -1.0f) * (1.2f + 1.4f * r_jit);
+        }
+    }
+
+    if (gc->count > 0) {
+        GmsParticle *s = realloc(gc->pts, (size_t)gc->count * sizeof(GmsParticle));
+        if (s) gc->pts = s;
+    }
+}
+
+static void free_gms_cache(GmsCache *gc) {
+    free(gc->pts);
+    memset(gc, 0, sizeof(*gc));
+}
+
+static void generate_gms_fast(Cell *cells, float *lum_buf, const GmsCache *gc,
+                              int cols, int rows, double t) {
+    clear_grid(cells, lum_buf, cols * rows);
+
+    const float cx = (float)cols * 0.50f;
+    const float cy = (float)rows * 0.50f;
+    const float aspect = (float)g_aspect;
+    const float ft = (float)t;
+
+    /* 1. Twinkling deep-space stars. */
+    for (int i = 0; i < gc->star_count; i++) {
+        const BhStar *st = &gc->stars[i];
+        float tw = 0.5f + 0.5f * sinf(ft * 1.4f + st->phase);
+        if (tw < 0.30f) continue;
+        float b = 0.32f + 0.62f * tw;
+        Cell *dst = &cells[st->idx];
+        dst->ch = (tw > 0.90f) ? '*' : ((tw > 0.66f) ? '+' : '.');
+        dst->r = (uint8_t)(st->r * b);
+        dst->g = (uint8_t)(st->g * b);
+        dst->b = (uint8_t)(st->b * b);
+        lum_buf[st->idx] = 0.25f * b;
+    }
+
+    /* 14-second choreographed cycle:
+     *   0.0 .. 3.4s : Stardust Swarm Assembly (curved spiral convergence into GMS)
+     *   3.4 .. 11.4s: Living Plasma Emblem + Glowing Orbiting Light Rings
+     *  11.4 .. 14.0s: Graceful Stardust Scatter back into the cosmos */
+    const float cycle = fmodf(ft, 14.0f);
+    float ring_alpha = 0.0f;
+    if (cycle >= 2.2f && cycle <= 12.2f) {
+        float fade_in  = (cycle - 2.2f) / 1.4f;
+        float fade_out = (12.2f - cycle) / 1.4f;
+        ring_alpha = fade_in < fade_out ? fade_in : fade_out;
+        if (ring_alpha > 1.0f) ring_alpha = 1.0f;
+        if (ring_alpha < 0.0f) ring_alpha = 0.0f;
+    }
+
+    /* 2. Two Tilted 3D Elliptical Orbital Light Rings framing the GMS emblem! */
+    if (ring_alpha > 0.02f) {
+        float rx_max = (float)cols * 0.42f;
+        float ry_max = (float)rows * 0.38f;
+        for (int ri = 0; ri < 2; ri++) {
+            float tilt = (ri == 0) ? -0.22f : 0.24f;
+            float ct = cosf(tilt), st = sinf(tilt);
+            float r_a = rx_max * (ri == 0 ? 1.00f : 0.90f);
+            float r_b = ry_max * (ri == 0 ? 0.50f : 0.44f);
+            float spin = ft * (ri == 0 ? 0.85f : -0.72f);
+            const int segs = 220;
+            for (int k = 0; k < segs; k++) {
+                float a = ((float)k / (float)segs) * (float)(2.0 * M_PI);
+                float ox = cosf(a) * r_a;
+                float oy = sinf(a) * r_b;
+                /* 3D depth cue: front half (sin(a) > 0) brighter, back half dimmer */
+                float z_front = 0.55f + 0.45f * sinf(a);
+                float pulse = 0.5f + 0.5f * sinf(a * 3.0f - spin * 3.0f);
+                /* Traveling bright energy comet along each orbital ring! */
+                float head_d = fabsf(sinf((a - spin) * 0.5f));
+                float comet = expf(-(head_d * 6.5f) * (head_d * 6.5f));
+
+                float lum = ring_alpha * z_front * (0.14f + 0.24f * pulse + 0.72f * comet);
+                if (lum < 0.10f) continue;
+                int sc = (int)(cx + ox * ct - oy * st * aspect + 0.5f);
+                int sr = (int)(cy + (ox * st) / aspect + oy * ct + 0.5f);
+                char ch = (comet > 0.65f) ? '*' : ((lum > 0.45f) ? '~' : ((k % 2 == 0) ? '-' : '.'));
+                RGB col = lut_lookup((ri == 0) ? CYAN_LUT : VIOLET_LUT, lum > 1.0f ? 1.0f : lum);
+                plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.55f * lum);
+            }
+        }
+    }
+
+    /* 3. GMS Stardust Assembly -> Living Plasma Emblem! */
+    const int n = gc->count;
+    const GmsParticle *pts = gc->pts;
+    /* Brief bright ignition flash right as the emblem finishes locking in (~3.2s) */
+    float flash_d = (cycle - 3.25f) * 2.2f;
+    float flash = expf(-(flash_d * flash_d)) * 0.35f;
+
+    for (int i = 0; i < n; i++) {
+        const GmsParticle *p = &pts[i];
+
+        float assemble = 1.0f; /* 0 = scattered stardust, 1 = locked in GMS */
+        if (cycle < 3.6f) {
+            float u = (cycle - p->delay * 2.4f) / 2.35f;
+            if (u < 0.0f) u = 0.0f;
+            if (u > 1.0f) u = 1.0f;
+            /* Smooth cubic ease-out snap into place */
+            float inv = 1.0f - u;
+            assemble = 1.0f - inv * inv * inv;
+        } else if (cycle > 11.2f) {
+            float u = (cycle - 11.2f - p->delay * 1.8f) / 2.1f;
+            if (u < 0.0f) u = 0.0f;
+            if (u > 1.0f) u = 1.0f;
+            assemble = 1.0f - u * u;
+        }
+
+        /* Position: spiral-curved interpolation between nebula & target letterforms */
+        float inv_a = 1.0f - assemble;
+        float drift_x = p->sx + cosf(ft * 0.7f + p->phase) * (float)cols * 0.03f;
+        float drift_y = p->sy + sinf(ft * 0.6f + p->phase) * (float)rows * 0.03f;
+        float px = drift_x + (p->tx - drift_x) * assemble;
+        float py = drift_y + (p->ty - drift_y) * assemble;
+
+        /* Curved swirl offset peaks mid-flight (inv_a * assemble) so particles arc gracefully! */
+        if (inv_a > 0.002f) {
+            float arc = inv_a * assemble * p->swirl;
+            float dx = p->tx - drift_x;
+            float dy = p->ty - drift_y;
+            px += -dy * arc * 0.45f;
+            py +=  dx * arc * 0.22f;
+        }
+
+        int sc = (int)(px + 0.5f);
+        int sr = (int)(py + 0.5f);
+
+        if (assemble < 0.92f) {
+            /* In-flight glowing stardust spark! */
+            float spark = 0.40f + 0.58f * (0.5f + 0.5f * sinf(ft * 5.0f + p->phase));
+            char ch = (assemble > 0.65f) ? '+' : ((i % 5 == 0) ? '*' : '.');
+            RGB col = lerp_rgb_f(lut_lookup(CYAN_LUT, spark), lut_lookup(VIOLET_LUT, spark),
+                                 0.5f + 0.5f * sinf(p->phase + ft));
+            plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.85f * spark);
+            continue;
+        }
+
+        /* Locked Living Plasma Emblem: flowing cyan-emerald-violet waves + crisp glowing bevel rim! */
+        float w1 = 0.5f + 0.5f * sinf(p->tx * 0.055f - ft * 2.1f + sinf(p->ty * 0.09f + ft * 0.8f));
+        float w2 = 0.5f + 0.5f * cosf(p->tx * 0.035f + p->ty * 0.11f + ft * 1.4f);
+        float plasma = 0.55f * w1 + 0.45f * w2;
+
+        /* Bright neon bevel rim along the outer contour of G, M, S */
+        float bevel = powf(p->edge, 2.0f) * 0.52f;
+        float lum = 0.28f + 0.46f * plasma + bevel + flash;
+        if (lum > 1.0f) lum = 1.0f;
+
+        RGB c_cya = lut_lookup(CYAN_LUT, lum);
+        RGB c_vio = lut_lookup(VIOLET_LUT, lum);
+        float vio_mix = (1.0f - p->edge * 0.75f) * (0.18f + 0.68f * w2);
+        RGB col = lerp_rgb_f(c_cya, c_vio, vio_mix);
+        /* Ice-white core glint on the sharpest bevel rim */
+        if (p->edge > 0.80f && lum > 0.78f) {
+            col = lerp_rgb_f(col, (RGB){235, 252, 255}, (p->edge - 0.80f) * 3.5f);
+        }
+
+        int jitter = (sc * 13 + sr * 29) & 1;
+        int r_idx = (int)(lum * (float)JF_RAMP_MAX) - jitter;
+        if (r_idx < 2) r_idx = 2;
+        if (r_idx > JF_RAMP_MAX) r_idx = JF_RAMP_MAX;
+        char ch = (p->edge > 0.86f && lum > 0.82f) ? '#' : JF_RAMP[r_idx];
+        plot_max(cells, lum_buf, cols, rows, sc, sr, ch, col, 0.92f + 0.08f * lum);
+    }
+}
+
 static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
                            const BhCache *bh_cache, const EarthCache *earth_cache,
+                           const GmsCache *gms_cache,
                            int cols, int rows, double elapsed) {
     if (scene_id == SCENE_BLACKHOLE) {
         generate_blackhole_fast(cells, bh_cache, cols, rows, (float)(elapsed * 1.44));
@@ -2029,6 +2375,8 @@ static void generate_scene(int scene_id, Cell *cells, float *lum_buf,
         generate_bonsai(cells, lum_buf, cols, rows, elapsed);
     } else if (scene_id == SCENE_FERN) {
         generate_fern(cells, lum_buf, cols, rows, elapsed);
+    } else if (scene_id == SCENE_GMS) {
+        generate_gms_fast(cells, lum_buf, gms_cache, cols, rows, elapsed);
     } else {
         generate_jellyfish(cells, lum_buf, cols, rows, elapsed * (2.0 * M_PI * 18.0 / 60.0), -13.0);
     }

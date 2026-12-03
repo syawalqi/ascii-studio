@@ -250,6 +250,7 @@ typedef struct {
     float *rmap;
     BhCache bh;
     EarthCache earth;
+    GmsCache gms;
     int cols;
     int rows;
 } SceneState;
@@ -268,6 +269,7 @@ static bool alloc_scene_state(SceneState *st, int cols, int rows) {
     build_radial_map(st->rmap, cols, rows);
     build_blackhole_cache(&st->bh, cols, rows, 17.0, 0.21);
     build_earth_cache(&st->earth, cols, rows);
+    build_gms_cache(&st->gms, cols, rows);
     return true;
 }
 
@@ -278,6 +280,7 @@ static void free_scene_state(SceneState *st) {
     free(st->rmap);
     free_blackhole_cache(&st->bh);
     free_earth_cache(&st->earth);
+    free_gms_cache(&st->gms);
     memset(st, 0, sizeof(*st));
 }
 
@@ -322,6 +325,7 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "earth") == 0) forced_scene = SCENE_EARTH;
             else if (strcmp(s, "bonsai") == 0 || strcmp(s, "sakura") == 0 || strcmp(s, "banner") == 0) forced_scene = SCENE_BONSAI;
             else if (strcmp(s, "fern") == 0) forced_scene = SCENE_FERN;
+            else if (strcmp(s, "gms") == 0) forced_scene = SCENE_GMS;
             else forced_scene = -1;
         }
     }
@@ -483,7 +487,7 @@ int main(int argc, char **argv) {
         if (g_stop) break;
 
         if (!in_transition) {
-            generate_scene(cur_scene, st.cur, st.lum, &st.bh, &st.earth, st.cols, st.rows, elapsed);
+            generate_scene(cur_scene, st.cur, st.lum, &st.bh, &st.earth, &st.gms, st.cols, st.rows, elapsed);
             hold_elapsed += dt;
             if (forced_scene < 0 && hold_elapsed >= hold_seconds) {
                 in_transition = true;
@@ -495,8 +499,8 @@ int main(int argc, char **argv) {
             double progress = trans_elapsed / transition_seconds;
             if (progress > 1.0) progress = 1.0;
 
-            generate_scene(cur_scene, st.cur, st.lum, &st.bh, &st.earth, st.cols, st.rows, elapsed);
-            generate_scene(next_scene, st.aux, st.lum, &st.bh, &st.earth, st.cols, st.rows, elapsed);
+            generate_scene(cur_scene, st.cur, st.lum, &st.bh, &st.earth, &st.gms, st.cols, st.rows, elapsed);
+            generate_scene(next_scene, st.aux, st.lum, &st.bh, &st.earth, &st.gms, st.cols, st.rows, elapsed);
             blend_transition(st.cur, st.cur, st.aux, st.rmap, st.cols * st.rows, progress);
 
             if (progress >= 1.0) {

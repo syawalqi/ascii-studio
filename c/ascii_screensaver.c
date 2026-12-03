@@ -206,6 +206,7 @@ typedef struct {
     char *out;
     BhCache bh;
     EarthCache earth;
+    GmsCache gms;
     int cols;
     int rows;
 } Buffers;
@@ -228,6 +229,7 @@ static bool alloc_buffers(Buffers *b, int cols, int rows) {
     build_radial_map(b->rmap, cols, rows);
     build_blackhole_cache(&b->bh, cols, rows, 17.0, 0.21);
     build_earth_cache(&b->earth, cols, rows);
+    build_gms_cache(&b->gms, cols, rows);
     return true;
 }
 
@@ -240,6 +242,7 @@ static void free_buffers(Buffers *b) {
     free(b->out);
     free_blackhole_cache(&b->bh);
     free_earth_cache(&b->earth);
+    free_gms_cache(&b->gms);
     memset(b, 0, sizeof(*b));
 }
 
@@ -260,13 +263,13 @@ static int run_benchmark(int frames, int cols, int rows) {
     const double dt = 1.0 / 60.0;
     const char *names[SCENE_COUNT] = {
         "Jellyfish", "Blue Black Hole", "Twin Koi",
-        "Rotating Earth", "Moonlit Banner", "Biolum Fern"
+        "Rotating Earth", "Moonlit Banner", "Biolum Fern", "GMS Emblem"
     };
 
     printf("C Screensaver Benchmark (%dx%d = %d cells, %d frames @ 60 FPS)\n",
            cols, rows, total, frames);
-    printf("  One-time init   : %.2f ms (BH: %d px, Earth: %d px)\n",
-           init_ms, b.bh.pixel_count, b.earth.pixel_count);
+    printf("  One-time init   : %.2f ms (BH: %d px, Earth: %d px, GMS: %d px)\n",
+           init_ms, b.bh.pixel_count, b.earth.pixel_count, b.gms.count);
 
     for (int sc = 0; sc < SCENE_COUNT; sc++) {
         double t_gen = 0.0, t_enc = 0.0;
@@ -274,7 +277,7 @@ static int run_benchmark(int frames, int cols, int rows) {
         long long dirty_sum = 0;
         for (int f = 0; f < frames; f++) {
             double t0 = now_monotonic();
-            generate_scene(sc, b.cur, b.lum, &b.bh, &b.earth, cols, rows, f * dt);
+            generate_scene(sc, b.cur, b.lum, &b.bh, &b.earth, &b.gms, cols, rows, f * dt);
             double t1 = now_monotonic();
             int dirty = 0;
             size_t nb = encode_diff(b.cur, b.prev, cols, rows, f == 0, b.out, &dirty);
@@ -301,8 +304,8 @@ static int run_benchmark(int frames, int cols, int rows) {
     size_t tr_bytes = 0;
     for (int f = 0; f < tf; f++) {
         double t0 = now_monotonic();
-        generate_scene(SCENE_JELLYFISH, b.cur, b.lum, &b.bh, &b.earth, cols, rows, f * dt);
-        generate_scene(SCENE_BLACKHOLE, b.aux, b.lum, &b.bh, &b.earth, cols, rows, f * dt);
+        generate_scene(SCENE_JELLYFISH, b.cur, b.lum, &b.bh, &b.earth, &b.gms, cols, rows, f * dt);
+        generate_scene(SCENE_BLACKHOLE, b.aux, b.lum, &b.bh, &b.earth, &b.gms, cols, rows, f * dt);
         blend_transition(b.cur, b.cur, b.aux, b.rmap, total, (double)f / (tf - 1));
         size_t nb = encode_diff(b.cur, b.prev, cols, rows, f == 0, b.out, NULL);
         double t1 = now_monotonic();
@@ -354,6 +357,7 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "earth") == 0) forced_scene = SCENE_EARTH;
             else if (strcmp(s, "bonsai") == 0 || strcmp(s, "sakura") == 0 || strcmp(s, "banner") == 0) forced_scene = SCENE_BONSAI;
             else if (strcmp(s, "fern") == 0) forced_scene = SCENE_FERN;
+            else if (strcmp(s, "gms") == 0) forced_scene = SCENE_GMS;
             else forced_scene = -1;
         } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {
             bench_frames = atoi(argv[++i]);
@@ -437,7 +441,7 @@ int main(int argc, char **argv) {
         }
 
         if (!in_transition) {
-            generate_scene(cur_scene, b.cur, b.lum, &b.bh, &b.earth, b.cols, b.rows, elapsed);
+            generate_scene(cur_scene, b.cur, b.lum, &b.bh, &b.earth, &b.gms, b.cols, b.rows, elapsed);
             hold_elapsed += dt;
             if (forced_scene < 0 && hold_elapsed >= hold_seconds) {
                 in_transition = true;
@@ -449,8 +453,8 @@ int main(int argc, char **argv) {
             double progress = trans_elapsed / transition_seconds;
             if (progress > 1.0) progress = 1.0;
 
-            generate_scene(cur_scene, b.cur, b.lum, &b.bh, &b.earth, b.cols, b.rows, elapsed);
-            generate_scene(next_scene, b.aux, b.lum, &b.bh, &b.earth, b.cols, b.rows, elapsed);
+            generate_scene(cur_scene, b.cur, b.lum, &b.bh, &b.earth, &b.gms, b.cols, b.rows, elapsed);
+            generate_scene(next_scene, b.aux, b.lum, &b.bh, &b.earth, &b.gms, b.cols, b.rows, elapsed);
             blend_transition(b.cur, b.cur, b.aux, b.rmap, b.cols * b.rows, progress);
 
             if (progress >= 1.0) {
