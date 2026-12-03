@@ -326,7 +326,6 @@ int main(int argc, char **argv) {
             else if (strcmp(s, "bonsai") == 0 || strcmp(s, "sakura") == 0 || strcmp(s, "banner") == 0) forced_scene = SCENE_BONSAI;
             else if (strcmp(s, "fern") == 0) forced_scene = SCENE_FERN;
             else if (strcmp(s, "gms") == 0) forced_scene = SCENE_GMS;
-            else if (strcmp(s, "code") == 0) forced_scene = SCENE_CODE;
             else forced_scene = -1;
         }
     }
