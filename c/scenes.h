@@ -2806,48 +2806,50 @@ static void generate_dyson_swarm(Cell *cells, float *zbuf, int cols, int rows, d
         }
     }
 
-    /* 3. Five Intersecting 3D Dyson Megastructure Rings (true Z-buffered armillary swarm!) */
-    const float ring_rad[5]   = {1.62f, 1.98f, 2.34f, 2.72f, 3.12f};
-    const float ring_tx[5]    = {0.42f, 1.18f, -0.68f, 0.85f, -1.25f};
-    const float ring_tz[5]    = {0.28f, -0.52f, 0.94f, -1.08f, 0.36f};
-    const float ring_spd[5]   = {0.72f, -0.56f, 0.44f, -0.35f, 0.28f};
-    const float ring_prec[5]  = {0.10f, -0.08f, 0.07f, -0.06f, 0.05f};
-    const float ring_hw[5]    = {0.11f, 0.13f, 0.10f, 0.12f, 0.09f};
+    /* 3. Four Interlocking 3D Gyroscopic Dyson Rings sweeping IN FRONT OF and BEHIND the star! */
+    const float ring_rad[4]   = {1.58f, 1.98f, 2.40f, 2.84f};
+    const float ring_tx0[4]   = {0.34f, -0.46f, 0.28f, -0.38f}; /* Steep 3D tilt -> sweeps across star! */
+    const float ring_tz0[4]   = {0.22f,  1.15f, -0.78f, 2.05f};
+    const float ring_spd[4]   = {1.15f, -0.88f, 0.68f, -0.52f}; /* Clearly visible orbital spin */
+    const float ring_prec[4]  = {0.28f, -0.22f, 0.18f, -0.15f}; /* Active 3D gyroscopic precession */
+    const float ring_wob[4]   = {0.36f,  0.42f, 0.32f,  0.38f}; /* 3D inclination tumble */
+    const float ring_hw[4]    = {0.13f,  0.14f, 0.12f,  0.11f};
 
-    for (int ri = 0; ri < 5; ri++) {
+    for (int ri = 0; ri < 4; ri++) {
         float rad = ring_rad[ri];
-        float tx = ring_tx[ri] + 0.16f * sinf(ft * 0.25f + (float)ri * 1.3f);
-        float tz = ring_tz[ri] + ft * ring_prec[ri];
+        /* Active 3D gyroscopic tumbling & precession so the rings genuinely move around the star! */
+        float tx = ring_tx0[ri] + ring_wob[ri] * sinf(ft * (0.38f + (float)ri * 0.09f) + (float)ri * 1.6f);
+        float tz = ring_tz0[ri] + ft * ring_prec[ri];
         float ctx = cosf(tx), stx = sinf(tx);
         float ctz = cosf(tz), stz = sinf(tz);
         float spin = ft * ring_spd[ri];
         float hw = ring_hw[ri];
 
-        const int segs = (int)(rad * star_r * 11.0f);
-        const int n_segs = segs < 260 ? 260 : segs;
-        const int band_rows = 3; /* -1, 0, +1 across ring ribbon width */
+        const int segs = (int)(rad * star_r * 12.0f);
+        const int n_segs = segs < 280 ? 280 : segs;
+        int panels = 10 + ri * 2; /* Bold, distinct collector panels so orbital spin is unmistakable! */
 
         for (int k = 0; k < n_segs; k++) {
             float a = ((float)k / (float)n_segs) * (float)(2.0 * M_PI);
-            float ca = cosf(a + spin), sa = sinf(a + spin);
+            /* Rotate angle by spin BEFORE panel check so the panels visibly race around the track! */
+            float a_orb = a + spin;
+            float ca = cosf(a_orb), sa = sinf(a_orb);
 
-            /* Segmented Dyson collector panels (16-24 panels per ring with crisp structural gaps!) */
-            int panels = 16 + ri * 2;
             float p_pos = fmodf(a * (float)panels / (float)(2.0 * M_PI), 1.0f);
-            bool is_gap = (p_pos < 0.09f);
-            bool is_strut = (p_pos >= 0.09f && p_pos < 0.16f);
+            bool is_gap = (p_pos < 0.24f); /* Wider dark gaps between collector mirrors */
+            bool is_strut = (p_pos >= 0.24f && p_pos < 0.34f);
 
-            /* Racing power-transfer comet pulses along each megastructure ring */
-            float pulse_d = fabsf(sinf((a - ft * ring_spd[ri] * 2.2f + (float)ri * 1.1f) * 1.5f));
-            float pulse = expf(-(pulse_d * 9.0f) * (pulse_d * 9.0f));
+            /* Racing power-transfer energy beacons orbiting along each ring */
+            float pulse_d = fabsf(sinf((a - ft * ring_spd[ri] * 1.4f + (float)ri * 1.1f) * 1.0f));
+            float pulse = expf(-(pulse_d * 8.0f) * (pulse_d * 8.0f));
 
             for (int bi = -1; bi <= 1; bi++) {
-                if (is_gap && bi != 0) continue; /* Thin central spine bridges panel gaps! */
+                if (is_gap && bi != 0) continue; /* Sleek thin orbital track rail bridges panel gaps */
                 float local_x = rad * ca;
                 float local_y = (float)bi * hw;
                 float local_z = rad * sa;
 
-                /* Rotate ring in 3D: X tilt then Z precession */
+                /* Rotate ring in 3D: X tilt (sweeps across star!) then Z precession */
                 float y1 = local_y * ctx - local_z * stx;
                 float z1 = local_y * stx + local_z * ctx;
                 float x1 = local_x;
@@ -2856,41 +2858,41 @@ static void generate_dyson_swarm(Cell *cells, float *zbuf, int cols, int rows, d
                 float y2 = x1 * stz + y1 * ctz;
                 float z2 = z1;
 
-                /* Subtle perspective projection */
-                float persp = 9.5f / (9.5f - z2 * 0.75f);
+                /* Strong 3D perspective projection so front arc feels huge & close, back arc recedes */
+                float persp = 7.8f / (7.8f - z2 * 1.05f);
                 int sc = (int)(cx + x2 * star_r * aspect * persp + 0.5f);
                 int sr = (int)(cy + y2 * star_r * persp + 0.5f);
 
-                /* Depth shading: front arc blazes crisply, far arc dims behind the star */
-                float depth_lit = 0.42f + 0.58f * ((z2 / (rad + 0.01f)) * 0.5f + 0.5f);
+                /* High-contrast 3D depth shading: front arc blazes bright, back arc dims behind sun */
+                float z_norm = (z2 / (rad + 0.01f)) * 0.5f + 0.5f; /* 0 = far back, 1 = close front */
+                float depth_lit = 0.26f + 0.74f * z_norm;
                 float lum;
                 char ch;
                 RGB col;
 
                 if (is_gap) {
-                    /* Thin structural spine between collector panels */
-                    lum = 0.34f * depth_lit;
-                    ch = '-';
+                    /* Thin glowing orbital guide track */
+                    lum = 0.26f * depth_lit;
+                    ch = (z_norm > 0.55f) ? '-' : '.';
                     col = silver_col(lum);
                 } else if (pulse > 0.45f) {
-                    /* Blazing racing energy pulse */
+                    /* Blazing energy transfer node */
                     lum = 0.65f + 0.35f * pulse;
-                    ch = (pulse > 0.78f) ? '*' : '=';
-                    col = lerp_rgb_f(lut_lookup(ring_lut, lum), (RGB){235, 252, 255}, pulse * 0.65f);
+                    ch = (pulse > 0.75f) ? '*' : '#';
+                    col = lerp_rgb_f(lut_lookup(ring_lut, lum), (RGB){240, 252, 255}, pulse * 0.70f);
                 } else if (is_strut || bi == 0) {
                     /* Bright glowing collector core / metallic truss */
-                    lum = (0.48f + 0.34f * depth_lit) * (is_strut ? 1.15f : 1.0f);
+                    lum = (0.45f + 0.45f * depth_lit) * (is_strut ? 1.15f : 1.0f);
                     if (lum > 1.0f) lum = 1.0f;
-                    ch = is_strut ? '#' : ((depth_lit > 0.68f) ? '=' : '-');
+                    ch = is_strut ? '#' : ((z_norm > 0.55f) ? '=' : '-');
                     col = lut_lookup(ring_lut, lum);
                 } else {
-                    /* Outer solar-collector panel wings catching warm golden starlight! */
-                    lum = 0.32f + 0.42f * depth_lit;
-                    ch = (depth_lit > 0.62f) ? ':' : '.';
-                    col = lerp_rgb_f(lut_lookup(ring_lut, lum), lut_lookup(KOI_GOLD_LUT, lum * 0.9f), 0.25f);
+                    /* Solar-collector mirror wings catching warm golden starlight! */
+                    lum = 0.28f + 0.50f * depth_lit;
+                    ch = (z_norm > 0.55f) ? ':' : '.';
+                    col = lerp_rgb_f(lut_lookup(ring_lut, lum), lut_lookup(KOI_GOLD_LUT, lum * 0.92f), 0.30f);
                 }
 
-                (void)band_rows;
                 dyson_plot_z(cells, zbuf, cols, rows, sc, sr, z2, ch, col);
             }
         }
