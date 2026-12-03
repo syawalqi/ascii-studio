@@ -84,27 +84,19 @@ static const char *FRAG_SRC =
     "\n"
     "    vec3 final_col = crisp;\n"
     "    if (u_bloom > 0.01) {\n"
-    "        /* Wide 2-tier circular Gaussian neon bloom (~28px aura, zero boxy edges!) */\n"
-    "        vec3 tight = vec3(0.0);\n"
-    "        vec3 wide = vec3(0.0);\n"
-    "        float w_tight = 0.0;\n"
-    "        float w_wide = 0.0;\n"
-    "        for (int dy = -2; dy <= 2; dy++) {\n"
-    "            for (int dx = -4; dx <= 4; dx++) {\n"
+    "        /* Smooth circular Gaussian bloom in pixel-aspect space (zero boxy edges!) */\n"
+    "        vec3 b = vec3(0.0);\n"
+    "        float wsum = 0.0;\n"
+    "        for (int dy = -1; dy <= 1; dy++) {\n"
+    "            for (int dx = -2; dx <= 2; dx++) {\n"
     "                vec2 nb = cell + vec2(float(dx), float(dy));\n"
     "                vec2 diff = ((nb + 0.5) - grid_pos) * u_aspect_scale;\n"
-    "                float d2 = dot(diff, diff);\n"
-    "                vec3 c = cell_color(nb);\n"
-    "                float wt = exp(-d2 * 1.45);\n"
-    "                float ww = exp(-d2 * 0.28);\n"
-    "                tight += c * wt;\n"
-    "                wide  += c * ww;\n"
-    "                w_tight += wt;\n"
-    "                w_wide  += ww;\n"
+    "                float w = exp(-dot(diff, diff) * 1.15);\n"
+    "                b += cell_color(nb) * w;\n"
+    "                wsum += w;\n"
     "            }\n"
     "        }\n"
-    "        vec3 glow = (tight / max(w_tight, 0.001)) * 0.65 + (wide / max(w_wide, 0.001)) * 0.85;\n"
-    "        final_col += glow * u_bloom;\n"
+    "        final_col += (b / max(wsum, 0.001)) * (u_bloom * 1.35);\n"
     "    }\n"
     "\n"
     "    gl_FragColor = vec4(min(final_col, vec3(1.0)), 1.0);\n"
@@ -300,7 +292,7 @@ int main(int argc, char **argv) {
     double duration = 0.0;
     int forced_scene = -1;
     int font_px = 7;
-    float bloom_strength = 0.78f;
+    float bloom_strength = 0.34f;
     bool windowed = false;
 
     for (int i = 1; i < argc; i++) {
@@ -319,7 +311,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--no-bloom") == 0) {
             bloom_strength = 0.0f;
         } else if (strcmp(argv[i], "--bloom") == 0 && i + 1 < argc) {
-            bloom_strength = (float)clampd(atof(argv[++i]), 0.0, 2.0);
+            bloom_strength = (float)clampd(atof(argv[++i]), 0.0, 1.0);
         } else if (strcmp(argv[i], "--windowed") == 0) {
             windowed = true;
         } else if (strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
